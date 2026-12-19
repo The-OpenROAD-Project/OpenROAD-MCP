@@ -5,9 +5,9 @@ Run npm commands from `typescript/`, or use the root `Makefile` targets.
 
 ## Toolchain
 
-- Node.js 22+ and npm 12 (CI runs Node 22 with `npm@12.2.0`).
+- `typescript/package.json` sets the minimum Node.js version in `engines.node`, and `.github/actions/ts-checks/action.yml`, `.github/workflows/ts-ci.yml`, and `.github/workflows/cross-platform.yml` pin the CI Node.js and npm versions.
 - Install with `npm ci` (`make install`), which runs `node scripts/fix-node-pty.cjs` to keep `node-pty` `spawn-helper` executable.
-- `typescript/.npmrc` sets `strict-allow-scripts=true` (npm 12+), and `typescript/package.json` pins approved scripts in `allowScripts`.
+- `typescript/.npmrc` sets `strict-allow-scripts=true` (see that file for the npm install-script policy), and `typescript/package.json` pins approved scripts in `allowScripts`.
 
 ## Checks and build
 
