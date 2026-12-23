@@ -1,9 +1,11 @@
 # OpenROAD MCP — Real-Flow Testing Checklist
 
-**STATUS: ⚠️ PENDING** *(To be completed before v1.0.0 release)*
+**Status**: Manual results pending.
 
-This document is an executable checklist for manually verifying end-to-end correctness of the
-OpenROAD MCP server against real ORFS flows. Complete it before tagging any v1.0+ release.
+Before a release, use this checklist to verify the OpenROAD MCP server against real ORFS flows.
+The [tagging workflow](../.github/workflows/auto-tag.yml) reads the release commit message.
+It does not check these results.
+See the [release workflow](../.github/workflows/release.yml) for the automated checks before publication.
 
 Run the automated suites first:
 
@@ -139,5 +141,4 @@ This section compares MCP-assisted parameter tuning against
 - Both runs use the same ORFS version (`ORFS_VERSION` in Makefile) and the same machine.
 - Record the agent transcript and `.orfs-eval-logs/` outputs as evidence.
 
-**This checklist is a gate on tagging v1.0.0.** Do not tag until all rows in sections 1–6 have
-observed values and the AutoTuner comparison is filled in.
+To complete a run, record the server version, fill in every observed value in sections 1–6, and complete the AutoTuner comparison in section 7.
