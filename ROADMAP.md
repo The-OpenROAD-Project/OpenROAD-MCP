@@ -1,11 +1,10 @@
 # OpenROAD MCP Roadmap
 
-This roadmap describes the development path from v0.6 to v1.0 and beyond.
+## Current release
 
-## Current Status: v0.6.x — TypeScript-primary
-
-The npm distribution (`npx openroad-mcp`) is the actively maintained release. The Python/PyPI
-distribution was deprecated and has been removed from the repository.
+The project maintains the TypeScript server on npm (`npx openroad-mcp`).
+See the [changelog](CHANGELOG.md) for release notes and [GitHub releases](https://github.com/The-OpenROAD-Project/openroad-mcp/releases) for the latest release.
+The project removed the Python distribution in v1.0.0.
 
 ### What ships today
 
@@ -20,20 +19,10 @@ distribution was deprecated and has been removed from the repository.
 
 ---
 
-## On the path to v1.0
+## Validation and API review
 
-| item | status |
-|---|---|
-| Docs match code — tool names, install, Docker, security | ✅ this branch |
-| npm/npx primary everywhere | ✅ this branch |
-| Single Dockerfile (TypeScript image) | ✅ this branch |
-| Python CI removed, TypeScript CI as gate | ✅ this branch |
-| Real-flow checklist executed (ORFS + AutoTuner comparison) | ⏳ needs runs with Chaitanya |
-| MCP tool signatures frozen | ⏳ |
-| API reference reviewed and approved | ⏳ |
-
-**v1.0.0 will be tagged after the real-flow checklist in [docs/TESTING.md](docs/TESTING.md) is
-executed and the AutoTuner comparison is filled in.**
+The [real-flow checklist](docs/TESTING.md) still lists the ORFS observations and AutoTuner comparison as pending.
+The original v1.0 plan also called for freezing MCP tool signatures and reviewing the [API reference](docs/API.md).
 
 ---
 
@@ -63,7 +52,11 @@ These are tracked as issues and will be scheduled based on community priority:
 | v0.5.3 | 2026-06-06 | Expanded client docs (14+ clients), cross-platform CI, dependency bumps |
 | v0.5.4 | 2026-06-09 | Org migration to The-OpenROAD-Project, urllib3 CVE fix |
 | v0.5.5 | 2026-06-09 | PyPI trusted publishing, final Python release |
-| v0.6.x | 2026-Q3 | TypeScript primary, npx install everywhere, single Dockerfile, CI swap |
+| v0.6.0 | 2026-07-25 | TypeScript server available on npm alongside the Python distribution |
+| v0.6.1 | 2026-07-29 | Relative path for the npm executable and dependency fixes |
+| v1.0.0 | 2026-08-11 | Switch to TypeScript only, a single Dockerfile, and TypeScript CI |
+| v1.0.1 | 2026-08-22 | PTY command execution fix and updated demo assets |
+| v1.1.0 | 2026-08-26 | Tools to run ORFS stages, manage jobs, and read metrics |
 
 ---
 
@@ -73,7 +66,3 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the Node/vitest workflow.
 
 - **Bug reports and feature requests:** [GitHub Issues](https://github.com/The-OpenROAD-Project/openroad-mcp/issues)
 - **Discussion:** [GitHub Discussions](https://github.com/The-OpenROAD-Project/openroad-mcp/discussions)
-
----
-
-*Last updated: 2026-08-03*

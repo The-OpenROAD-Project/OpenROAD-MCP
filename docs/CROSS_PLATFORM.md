@@ -1,6 +1,8 @@
 # Cross-Platform Guide — OpenROAD MCP
 
-The server is tested on **Ubuntu 24.04**, **Ubuntu 26.04**, and **macOS 14+**.
+The [cross-platform CI matrix](../.github/workflows/cross-platform.yml) tests the server on `ubuntu-24.04`, `ubuntu-26.04`, and `macos-latest`.
+The runner labels do not set minimum OS versions.
+
 Because this MCP server depends on native C++ modules (`node-pty` for terminal sessions and `sharp` for image processing), you must have a C++ toolchain installed to build it from source.
 
 This guide covers Node.js setup, native module build requirements, and known platform-specific issues.
@@ -9,7 +11,8 @@ This guide covers Node.js setup, native module build requirements, and known pla
 
 ## Requirements (all platforms)
 
-- **Node.js 22+** — the server's `engines` field enforces this
+- **Node.js** must satisfy `engines.node` in [`typescript/package.json`](../typescript/package.json).
+  The installation examples below use the Node.js version in the CI matrix.
 - **npm** — bundled with Node
 - **OpenROAD** on your `PATH` — for interactive session tools
 - **OpenROAD-flow-scripts (ORFS)** — for report image tools (optional)
@@ -43,7 +46,9 @@ npx -y openroad-mcp --help
 
 ---
 
-## macOS 14 (Apple Silicon / Intel)
+## macOS
+
+These steps apply to Macs with Apple silicon or Intel processors.
 
 ### Install Node.js 22
 

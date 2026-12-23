@@ -26,7 +26,9 @@ project. It ensures every file that references the version gets updated consiste
 
 ## Project context
 
-- **Build system**: npm / Node.js 22
+- For the minimum Node.js version, check `engines.node` in `typescript/package.json`.
+- For release builds, use the `node-version` and `npm install -g npm@...` settings in `.github/workflows/prepare-release.yml` and `.github/workflows/release.yml`.
+  The release test job uses `.github/actions/ts-checks/action.yml`.
 - **Version source**: `typescript/package.json` `.version` field
 - **Changelog format**: Keep a Changelog
 - **GitHub repo**: `The-OpenROAD-Project/openroad-mcp`

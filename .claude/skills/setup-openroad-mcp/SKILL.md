@@ -3,7 +3,7 @@ name: setup-openroad-mcp
 description: |
   Install and configure the OpenROAD MCP server so an AI assistant can drive
   OpenROAD / OpenROAD-flow-scripts (ORFS) for physical design, timing, power,
-  and report analysis. Handles prerequisite checks (Node.js 22+, `openroad` in
+  and report analysis. Handles prerequisite checks (Node.js, `openroad` in
   PATH, optional ORFS), client registration (Claude Code, Claude Desktop,
   Cursor, VS Code/Copilot, Windsurf, Cline/Roo, Continue, PearAI, Zed, Docker),
   and a connection smoke test.
@@ -33,14 +33,14 @@ the MCP client → verify the connection.
 
 Run these checks and report what's missing before touching any config.
 
-**Node.js 22+** (required — runs the `npx` distribution):
+**Node.js** is required to run the server with `npx`.
+Compare the installed version with `engines.node` in [`typescript/package.json`](https://github.com/The-OpenROAD-Project/openroad-mcp/blob/main/typescript/package.json).
 
 ```bash
 node --version
 ```
 
-If it's older than v22 or missing, install Node 22+ (via the official installer,
-`nvm`, or your package manager) before continuing.
+If Node.js is missing or outside that range, install a compatible version with the official installer, `nvm`, or your package manager before continuing.
 
 **OpenROAD in `PATH`** (required — the actual layout engine):
 
@@ -110,8 +110,8 @@ Expected: the assistant calls `create_interactive_session()` then
   Claude Code example) or launch the client from a shell where `openroad` works.
 - **ORFS features / report images missing** → set `ORFS_FLOW_PATH` to the ORFS
   `flow` directory (default `~/OpenROAD-flow-scripts/flow`).
-- **`npx` fails to fetch the package** → confirm Node 22+ and network access;
-  the first run downloads `openroad-mcp`.
+- **`npx` fails to fetch the package** → repeat the Node.js check in Step 1 and verify network access.
+  The first run downloads `openroad-mcp`.
 
 ## Next steps
 
