@@ -34,9 +34,7 @@ content = changelog_path.read_text()
 
 generated = section_file.read_text().strip() if section_file.exists() else ""
 
-# Split on version headers while keeping the delimiters.
 parts = re.split(r"(?=^## \[)", content, flags=re.MULTILINE)
-# parts[0] is the preamble (# Changelog ...); subsequent parts start with "## ["
 preamble = parts[0]
 sections = parts[1:]
 
@@ -58,9 +56,7 @@ content = preamble + "## [Unreleased]\n\n" + new_entry + "".join(remaining)
 
 link = f"[{new_version}]: https://github.com/The-OpenROAD-Project/openroad-mcp/releases/tag/{new_tag}"
 if link not in content:
-    # Reference links are kept in descending-version order; since new_version
-    # is always the newest release, insert it above the existing block instead
-    # of appending at end-of-file.
+    # Insert above existing links to preserve descending-version order.
     match = re.search(r"^\[\d", content, flags=re.MULTILINE)
     if match:
         content = content[: match.start()] + link + "\n" + content[match.start() :]

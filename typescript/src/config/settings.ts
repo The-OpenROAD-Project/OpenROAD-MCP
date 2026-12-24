@@ -51,30 +51,19 @@ export class Settings {
   readonly ENABLE_COMMAND_VALIDATION: boolean;
   readonly WHITELIST_ENABLED: boolean;
   readonly ORFS_FLOW_PATH: string;
-  /** Base URL of the QoR dashboard that `read_orfs_metrics` asks when `check_qor` is set. */
+  /** Base URL of the QoR dashboard used when `check_qor` is set. */
   readonly QOR_API_URL: string;
-  /**
-   * Budget for a report image, measured in KB of base64.
-   *
-   * This is the knob that decides whether a congestion or IR-drop heatmap is
-   * actually readable. The old 15 KB ceiling forced every image down to the
-   * 256x256 floor, which is useless for the heatmaps these tools exist to
-   * show.
-   */
+  /** Payload budget for a report image, in KB of base64. */
   readonly IMAGE_MAX_BASE64_KB: number;
-  /**
-   * Longest edge, in pixels, an image is resized down to before encoding.
-   * Defaults to the resolution ceiling vision models downsample to anyway --
-   * sending more pixels costs payload without adding detail.
-   */
+  /** Maximum longest edge in pixels before encoding. */
   readonly IMAGE_MAX_DIMENSION: number;
-  /** Longest edge below which the resize ladder refuses to shrink further. */
+  /** Minimum longest edge in pixels for the resize ladder. */
   readonly IMAGE_MIN_DIMENSION: number;
-  /** Directory flow-run logs are streamed to. Never the session buffer. */
+  /** Directory where flow-run logs are streamed. */
   readonly RUN_LOG_DIR: string;
-  /** Concurrent flow runs allowed. */
+  /** Maximum concurrent flow runs. */
   readonly MAX_FLOW_JOBS: number;
-  /** Default wall-clock budget for a flow run, in seconds. */
+  /** Default wall-clock timeout for a flow run, in seconds. */
   readonly FLOW_RUN_TIMEOUT: number;
   /** Characters of recent command output retained per session for searching. */
   readonly OUTPUT_HISTORY_CHARS: number;

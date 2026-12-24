@@ -47,8 +47,6 @@ for line in log.splitlines():
     elif re.match(r"fix(\(|:)", msg):
         fixed.append(entry)
     else:
-        # Covers conventional-commit types (chore, ci, docs, …) as well as
-        # plain one-liner subjects that carry no conventional prefix at all.
         changed.append(entry)
 
 sections = []

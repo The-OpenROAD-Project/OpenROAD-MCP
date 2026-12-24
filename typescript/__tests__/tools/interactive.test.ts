@@ -124,9 +124,6 @@ describe("QueryShellTool", () => {
   });
 
   it("leaves SCREAMING_SNAKE data keys alone rather than mangling them", async () => {
-    // An ORFS make variable arrives as data, not as a camelCase field name.
-    // Converting it yields _c_t_s__c_l_u_s_t_e_r__s_i_z_e and destroys a name
-    // the caller has to be able to read back.
     const converted = toSnakeCase({
       overrides: { CTS_CLUSTER_SIZE: "20", PLACE_DENSITY_LB_ADDON: "0.25" },
       sessionId: "s1",
@@ -140,9 +137,6 @@ describe("QueryShellTool", () => {
   });
 
   it("leaves a single-token override name alone", async () => {
-    // CORNER and JOBS carry no underscore and no colon, so the guards written
-    // for CTS_CLUSTER_SIZE did not reach them: CORNER became _c_o_r_n_e_r,
-    // destroying a name run_orfs_stage documents as returned verbatim.
     const converted = toSnakeCase({
       overrides: { CORNER: "fast", JOBS: "8", GDS: "x.gds" },
       sessionId: "s1",
@@ -153,9 +147,6 @@ describe("QueryShellTool", () => {
   });
 
   it("leaves an ORFS metric key carrying a mixed-case site name intact", async () => {
-    // Observed in a real run: the key is mostly lowercase, so a
-    // "has no lowercase letters" guard does not protect it, and the site name
-    // after the colon was rewritten to gibberish.
     const converted = toSnakeCase({
       "cts__design__rows:FreePDK45_38x28_10R_NP_162NW_34o": 23,
     }) as Record<string, unknown>;
@@ -231,8 +222,6 @@ describe("ExecShellTool", () => {
   });
 
   it("tells the caller how to render a timing path when gui::show is blocked", async () => {
-    // "not on the allowlist" alone is a dead end here: the caller wants an
-    // image and there is a form that produces one headlessly.
     const raw = await tool.execute("gui::show");
     const result = JSON.parse(raw);
 
@@ -496,8 +485,6 @@ describe("Integration: session workflow", () => {
     expect(JSON.parse(r3).output).toBe("test output");
   });
 });
-
-// Snapshot: one representative output per tool
 
 describe("Snapshots: wire format stability", () => {
   it("QueryShellTool success output", async () => {

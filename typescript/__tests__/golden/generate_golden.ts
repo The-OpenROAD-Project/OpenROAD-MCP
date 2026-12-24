@@ -1,17 +1,7 @@
 #!/usr/bin/env tsx
 /**
- * Generate golden wire-format JSON files from TypeScript models and the live
- * MCP tool registration.
- *
- * These fixtures are the serialization contract for the TypeScript
- * implementation and live at typescript/__tests__/golden/fixtures/. Run via:
- *
- *   make golden   (or: cd typescript && npm run generate:golden)
- *
- * Regenerate and commit fixtures/*.json whenever a result model or tool
- * registration changes. The fixture-building logic lives entirely in
- * fixture_helpers.ts, which is shared with schema_parity.test.ts and
- * tool_manifest.test.ts so there is no duplicated code to keep in sync.
+ * Generate golden wire-format JSON fixtures (`make golden`).
+ * Regenerate and commit `fixtures/*.json` whenever a result model or tool schema changes.
  */
 
 import { writeFileSync, mkdirSync } from "node:fs";

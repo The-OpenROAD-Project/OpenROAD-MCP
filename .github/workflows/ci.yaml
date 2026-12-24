@@ -1,7 +1,5 @@
-# Deprecated: Python CI. This workflow is a no-op kept only to satisfy branch
-# protection rules that reference the old check names. It will be removed once
-# branch protection is updated to require the TypeScript CI checks instead.
-# See .github/workflows/ts-ci.yml for the active gate.
+# Keep this no-op until branch protection replaces these checks with the checks in
+# .github/workflows/ts-ci.yml.
 name: CI
 
 on:

@@ -14,10 +14,6 @@ export enum ProcessState {
   ERROR = "error",
 }
 
-// Domain interfaces (camelCase)
-// These remain plain interfaces and are converted to the snake_case MCP wire
-// format at the tool serialization boundary (BaseTool.formatResult, Part 2).
-
 export interface InteractiveSessionInfo {
   sessionId: string;
   createdAt: string;
@@ -35,36 +31,16 @@ export interface InteractiveExecResult {
   timestamp: string;
   executionTime: number;
   commandCount: number;
-  /**
-   * The session buffer's capacity in characters -- the ceiling that
-   * `bytesDiscarded` was measured against.
-   *
-   * Note this differs from InteractiveSessionInfo.bufferSize, which is the
-   * live residual buffer. Reporting the residual here was useless: a command
-   * result is produced only after the buffer has been drained, so the field
-   * was structurally always 0.
-   */
+  /** Session buffer capacity in characters (unlike InteractiveSessionInfo.bufferSize, which is live residual size). */
   bufferSize: number;
-  /** True when output exceeded the buffer and the head was thrown away. */
   truncated: boolean;
   /** Characters dropped from the START of the output. 0 when complete. */
   bytesDiscarded: number;
-  /**
-   * Total raw characters the command produced, before ANSI and sentinel
-   * cleaning. Slightly exceeds output.length + bytesDiscarded on a truncated
-   * result; the difference is escape sequences and plumbing, not lost content.
-   */
+  /** Total raw characters produced before ANSI and sentinel stripping. */
   totalBytes: number;
   error?: string | null;
 }
 
-// Nested domain payloads (camelCase)
-// Authored in camelCase like every other domain model and converted to the
-// snake_case MCP wire format at the serialization boundary
-// (BaseTool.formatResult -> toSnakeCase). Nothing here is hand-written in
-// snake_case, so the wire convention is produced by a single rule.
-
-/** One entry in a session's command history. */
 export interface CommandHistoryEntry {
   command: string;
   timestamp: string;
@@ -74,7 +50,6 @@ export interface CommandHistoryEntry {
   outputLength?: number;
 }
 
-/** Detailed per-session metrics returned by InteractiveSession.getDetailedMetrics. */
 export interface SessionDetailedMetrics {
   sessionId: string;
   state: string;
@@ -104,7 +79,6 @@ export interface SessionDetailedMetrics {
   };
 }
 
-/** Aggregate metrics across all sessions returned by OpenROADManager.sessionMetrics. */
 export interface ManagerMetrics {
   manager: {
     totalSessions: number;
@@ -121,12 +95,6 @@ export interface ManagerMetrics {
   };
   sessions: SessionDetailedMetrics[];
 }
-
-// Zod result schemas
-// Mirrors Python's Pydantic models in core/models.py. Every result carries
-// `error: string | null` (defaulting to null) matching Pydantic's `= None`
-// serialization. These are wired up at the tool serialization boundary
-// (BaseTool.formatResult, Part 2).
 
 const errorField = z.string().nullable().default(null);
 
@@ -170,15 +138,11 @@ export const SessionMetricsResult = z.object({
 });
 export type SessionMetricsResult = z.infer<typeof SessionMetricsResult>;
 
-// Session output search models
-
-/** One retained command output, searchable after the command has returned. */
 export interface SessionOutputRecord {
   commandNumber: number;
   command: string;
   timestamp: string;
   output: string;
-  /** True when the result was larger than the retention budget and lost its head. */
   truncated: boolean;
 }
 
@@ -194,19 +158,13 @@ export interface SessionGrepMatch {
 
 export interface SessionGrepResult {
   matches: SessionGrepMatch[];
-  /** Matches found, which exceeds matches.length when capped. */
   totalMatches: number;
   truncated: boolean;
-  /**
-   * How the pattern was applied: as a regex, as a literal because it did not
-   * compile, or as a literal after the regex matched nothing (a pasted net
-   * name like `dpath.a_reg[0]` is valid regex that matches nothing).
-   */
+  /** Applied as regex, literal (invalid regex), or literal fallback after zero regex matches. */
   patternKind: "regex" | "substring" | "substring-fallback";
   searchedCommands: number;
   searchedLines: number;
   retainedChars: number;
-  /** Commands whose output was evicted to stay inside the retention budget. */
   evictedCommands: number;
 }
 
@@ -226,18 +184,11 @@ export const SessionGrepOutputResult = z.object({
 });
 export type SessionGrepOutputResult = z.infer<typeof SessionGrepOutputResult>;
 
-// ORFS metrics models
-
-/** One stage's metrics file, as read from logs/<platform>/<design>/<variant>. */
 export interface OrfsStageMetrics {
   stage: string;
   metricsPath: string | null;
   metrics: Record<string, unknown>;
-  /**
-   * Metric keys the file recorded more than once, whose values are therefore
-   * arrays. ORFS appends a block per sub-run, so this is normal rather than
-   * corruption -- but a caller must know which keys are arrays.
-   */
+  /** Keys recorded more than once in the stage file, whose values in `metrics` are arrays. */
   repeatedMetrics: string[];
   log: {
     path: string;
@@ -250,7 +201,6 @@ export interface OrfsStageMetrics {
   error?: string | null;
 }
 
-/** One metric the dashboard judged as failing. */
 export interface QorMetricVerdict {
   metric: string;
   value: number;
@@ -259,19 +209,13 @@ export interface QorMetricVerdict {
   thresholdPct: number | null;
   thresholdValue: number | null;
   comparison: string | number | null;
-  /** Where the dashboard took the rule from, for example `rule_config`. */
   ruleSource: string;
 }
 
-/**
- * A QoR verdict from the dashboard.
- *
- * `unreachable` means the dashboard gave no answer. It is not a QoR failure.
- */
+/** QoR verdict from the dashboard (`unreachable` means no answer, not a QoR failure). */
 export interface QorCheck {
   status: "pass" | "fail" | "inconclusive" | "no_baseline" | "unreachable";
   message: string | null;
-  /** The master build the metrics were compared with. `null` when there is none. */
   baseline: {
     strategy: string | null;
     commit: string | null;
@@ -279,9 +223,7 @@ export interface QorCheck {
     pipeline: string | null;
   } | null;
   totals: { passed: number; failed: number; missingFromBaseline: number } | null;
-  /** Only the failing metrics. The totals count the rest. */
   failing: QorMetricVerdict[];
-  /** How many metrics were sent to the dashboard. */
   checked: number;
 }
 
@@ -293,14 +235,11 @@ export const OrfsMetricsResult = z.object({
   logsPath: z.string().nullable().default(null),
   stages: z.array(z.custom<OrfsStageMetrics>()).default([]),
   availableStages: z.array(z.string()).default([]),
-  /** The dashboard's verdict. `null` unless the caller asked for a check. */
   qorCheck: z.custom<QorCheck>().nullable().default(null),
   message: z.string().nullable().default(null),
   error: errorField,
 });
 export type OrfsMetricsResult = z.infer<typeof OrfsMetricsResult>;
-
-// Image models
 
 export const ImageInfo = z.object({
   filename: z.string(),

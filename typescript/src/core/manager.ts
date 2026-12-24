@@ -26,13 +26,7 @@ export interface CreateSessionOptions {
   bufferSize?: number;
 }
 
-/**
- * Manages OpenROAD subprocess lifecycle and interactive sessions.
- *
- * The async-mutex `cleanupLock` serialises the multi-await cleanup/creation
- * sections so concurrent callers cannot interleave session-map mutations
- * across await points.
- */
+/** Manages OpenROAD subprocess lifecycle and interactive sessions; `cleanupLock` serialises session-map mutations across awaits. */
 export class OpenROADManager {
   private readonly logger = getLogger("manager");
   private readonly sessions = new Map<string, InteractiveSession | null>();
@@ -41,10 +35,6 @@ export class OpenROADManager {
   private readonly maxSessions: number;
   private readonly defaultTimeoutMs: number;
   private readonly defaultBufferSize: number;
-  // Covers the whole cold start, not just the probe round-trip: start() only
-  // spawns, so OpenROAD still has to load and reach its prompt inside this
-  // budget. See SESSION_HANDSHAKE_TIMEOUT_MS for why this is a few seconds of
-  // margin, not a generous allowance.
   private readonly handshakeTimeoutMs: number = SESSION_HANDSHAKE_TIMEOUT_MS;
 
   constructor(maxSessions?: number) {
@@ -57,9 +47,7 @@ export class OpenROADManager {
   async createSession(opts: CreateSessionOptions = {}): Promise<string> {
     const sessionId = opts.sessionId ?? randomUUID().slice(0, 8);
 
-    // Reserve the id under the lock, then release it: spawning OpenROAD and
-    // waiting out its handshake takes seconds, and holding the manager-wide
-    // lock for that long stalls every other create/terminate/list.
+    // Reserve the id under the lock, then release before the multi-second spawn/handshake.
     await this.cleanupLock.runExclusive(async () => {
       await this._cleanupTerminatedSessions();
 
@@ -67,9 +55,7 @@ export class OpenROADManager {
         throw new SessionError(`Session ${sessionId} already exists`, sessionId);
       }
 
-      // Reservations count towards the cap: startup now happens outside the
-      // lock, so without this concurrent creates would all see the same
-      // pre-spawn total and admit past maxSessions together.
+      // Count in-flight reservations so concurrent creates cannot exceed maxSessions.
       const activeCount = this._countActive() + this._countReserved();
       if (activeCount >= this.maxSessions) {
         throw new SessionError(
@@ -78,22 +64,17 @@ export class OpenROADManager {
         );
       }
 
-      // Placeholder distinguishes "creating" (null) from "not found" (absent).
+      // null placeholder distinguishes "creating" from absent.
       this.sessions.set(sessionId, null);
     });
 
     try {
-      // 0 (and undefined) fall back to the default so a zero-capacity buffer
-      // can't silently drop all output.
       const bufferSize = opts.bufferSize && opts.bufferSize > 0 ? opts.bufferSize : this.defaultBufferSize;
       const session = new InteractiveSession(sessionId, bufferSize);
       try {
         await session.start(opts.command, opts.env, opts.cwd);
-        // Never hand out a session that cannot run commands.
         await session.verifyResponsive(this.handshakeTimeoutMs);
       } catch (e) {
-        // start() may have spawned a process before the failure; without this
-        // an unresponsive session leaves an orphaned OpenROAD behind.
         await session.terminate(true).catch(() => { /* best effort */ });
         throw e;
       }
@@ -114,8 +95,6 @@ export class OpenROADManager {
 
   async executeCommand(sessionId: string, command: string, timeoutMs?: number): Promise<InteractiveExecResult> {
     const session = this._getSession(sessionId);
-    // 0 (and undefined) fall back to the default rather than becoming an
-    // instant timeout.
     const actualTimeout = timeoutMs && timeoutMs > 0 ? timeoutMs : this.defaultTimeoutMs;
 
     return session.runCommand(command, actualTimeout);
@@ -142,9 +121,7 @@ export class OpenROADManager {
   async terminateSession(sessionId: string, force = false): Promise<void> {
     const session = this._getSession(sessionId);
 
-    // Do not call cleanup() here: cleanup() clears the output buffer, which
-    // would discard final output a concurrent reader may still need. The
-    // session is dropped from the map below, so its buffer is GC'd anyway.
+    // Call terminate() rather than cleanup() so buffered final output is not cleared for concurrent readers.
     await session.terminate(force);
     this.logger.info(`Terminated session ${sessionId}`);
 
@@ -154,9 +131,7 @@ export class OpenROADManager {
   }
 
   async terminateAllSessions(force = false): Promise<number> {
-    // Skip null placeholders: they belong to an in-flight createSession
-    // (which resolves or removes them itself), so terminating them would
-    // throw "still being created" and be lost.
+    // Skip null placeholders owned by in-flight createSession() calls.
     const sessionIds = this._initializedSessions().map(([sid]) => sid);
     if (sessionIds.length === 0) return 0;
 
@@ -217,8 +192,6 @@ export class OpenROADManager {
       }
     }
 
-    // Snapshot counts after the async loop so the result reflects the
-    // post-cleanup state.
     const totalSessions = this.sessions.size;
     const activeSessions = this.getActiveSessionCount();
     const terminatedSessions = totalSessions - activeSessions;
@@ -279,7 +252,6 @@ export class OpenROADManager {
     return count;
   }
 
-  /** Ids claimed by an in-flight createSession that has not spawned yet. */
   private _countReserved(): number {
     let count = 0;
     for (const session of this.sessions.values()) {
@@ -317,9 +289,7 @@ export class OpenROADManager {
 
     for (const [sessionId, session] of this._initializedSessions()) {
       if (!session.checkAlive()) {
-        // Measure from death time, not lastActivity: a long-idle session
-        // dies far after its last command, which would trip force-cleanup
-        // immediately.
+        // Use terminatedAt when available, so that a long-idle session does not count as long dead.
         const deathTime = (session.terminatedAt ?? session.lastActivity).getTime();
         const timeSinceDeath = (now - deathTime) / 1000;
         terminated.push([sessionId, session, timeSinceDeath > FORCE_CLEANUP_AFTER_SECONDS]);

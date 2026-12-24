@@ -9,8 +9,6 @@ import {
   isQueryCommand,
 } from "../../src/config/command_whitelist.js";
 
-// extractVerb
-
 describe("extractVerb", () => {
   it("returns a simple command", () => {
     expect(extractVerb("report_checks")).toBe("report_checks");
@@ -52,8 +50,6 @@ describe("extractVerb", () => {
     expect(extractVerb("puts;")).toBe("puts");
   });
 });
-
-// Pattern set membership
 
 describe("pattern sets", () => {
   it("READONLY contains report/get/check globs", () => {
@@ -118,8 +114,6 @@ describe("pattern sets", () => {
     expect(BLOCKED_COMMANDS.size).toBe(10);
   });
 });
-
-// isQueryCommand
 
 describe("isQueryCommand", () => {
   it("allows report_*", () => {
@@ -283,8 +277,6 @@ describe("isQueryCommand", () => {
   });
 });
 
-// isExecCommand
-
 describe("isExecCommand", () => {
   it("allows set_clock_period", () => {
     expect(isExecCommand("set_clock_period -name clk 2.0")).toEqual([true, null]);
@@ -342,16 +334,11 @@ describe("isExecCommand", () => {
   });
 
   it("blocks a gui::show left interactive, since that also waits on a human", () => {
-    // `interactive` defaults to true, so omitting the flag blocks exactly as
-    // passing true does.
     expect(isExecCommand("gui::show {save_image /tmp/a.png}")).toEqual([false, "gui::show"]);
     expect(isExecCommand("gui::show {save_image /tmp/a.png} true")).toEqual([false, "gui::show"]);
   });
 
   it("allows the non-interactive gui::show that ORFS uses to render images", () => {
-    // This form runs the script inside a transient GUI event loop and returns,
-    // so it works headlessly under QT_QPA_PLATFORM=offscreen. Blocking it
-    // would remove the only way to capture a timing-path overlay.
     expect(
       isExecCommand("gui::show {gui::show_worst_path; save_image /tmp/worst.png} false"),
     ).toEqual([true, null]);
@@ -386,8 +373,6 @@ describe("isExecCommand", () => {
   });
 });
 
-// isCommandAllowed (backward-compat alias)
-
 describe("isCommandAllowed", () => {
   it("mirrors isExecCommand for allowed commands", () => {
     expect(isCommandAllowed("report_checks -path_delay max")).toEqual([true, null]);
@@ -408,12 +393,7 @@ describe("isCommandAllowed", () => {
   });
 });
 
-// splitlines() parity — bypass regression tests
-
 describe("line-boundary splitting (Python splitlines parity)", () => {
-  // Each of these separators must be treated as a statement boundary so that
-  // a blocked verb after the separator is not silently skipped.
-
   it("blocks quit hidden after \\r (CR alone)", () => {
     expect(isExecCommand("report_checks\rquit")).toEqual([false, "quit"]);
   });
@@ -447,18 +427,14 @@ describe("line-boundary splitting (Python splitlines parity)", () => {
   });
 });
 
-// minimatch vs fnmatch parity
-
 describe("glob parity (minimatch vs fnmatch)", () => {
   it("matches star-suffix against the empty remainder", () => {
-    // report_ / set_ / read_ match report_* / set_* / read_* (star matches empty)
     expect(isQueryCommand("report_")).toEqual([true, null]);
     expect(isExecCommand("set_")).toEqual([true, null]);
     expect(isExecCommand("read_")).toEqual([true, null]);
   });
 
   it("is case-sensitive like POSIX fnmatch on verbs", () => {
-    // Report_Checks (capitalized) does not match report_* and is unknown -> blocked in query
     expect(isQueryCommand("Report_Checks")).toEqual([false, "Report_Checks"]);
   });
 });

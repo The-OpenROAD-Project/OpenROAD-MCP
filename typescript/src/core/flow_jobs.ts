@@ -42,14 +42,7 @@ export interface FlowJob {
   logPath: string;
   statusPath: string;
   logsDir: string;
-  /**
-   * mtimeMs of every `*.json` metrics file already in logsDir when the run
-   * started, keyed by stem. Lets collectResults() tell "this run wrote it"
-   * from "left over from a previous run" by comparing filesystem timestamps
-   * to each other, never to a wall-clock reading taken in this process --
-   * that comparison raced on ephemeral runners where a clock correction or
-   * coarser mtime resolution could put the write a few ms "before" startedAt.
-   */
+  /** Pre-run mtimeMs of existing `*.json` files in logsDir, compared against post-run mtimes to avoid wall-clock races. */
   preRunMetricsMtimes: Record<string, number>;
   pid: number | null;
   /** False once the run log could not be written; progress goes blind, the run does not. */
@@ -57,7 +50,7 @@ export interface FlowJob {
   error: string | null;
 }
 
-/** Build the make argv. Assignments go on the command line, where they beat both the environment and the Makefile. */
+/** Build make argv; CLI assignments override both environment and Makefile. */
 export function buildMakeArgv(spec: FlowJobSpec): string[] {
   const argv: string[] = [];
   if (spec.dryRun === true) argv.push("-n");
@@ -71,7 +64,6 @@ export function buildMakeArgv(spec: FlowJobSpec): string[] {
   return argv;
 }
 
-/** mtimeMs of every `*.json` file in logsDir, keyed by stem. Missing dir reads as empty. */
 function snapshotMetricsMtimes(logsDir: string): Record<string, number> {
   const mtimes: Record<string, number> = {};
   let entries: string[];
@@ -84,7 +76,7 @@ function snapshotMetricsMtimes(logsDir: string): Record<string, number> {
     try {
       mtimes[entry.slice(0, -".json".length)] = fs.statSync(path.join(logsDir, entry)).mtimeMs;
     } catch {
-      // Removed between readdir and stat -- treat as absent from the baseline.
+      // Removed between readdir and stat.
     }
   }
   return mtimes;
@@ -104,13 +96,7 @@ export class FlowJobNotFoundError extends Error {
   }
 }
 
-/**
- * Tracks `make` runs of ORFS stages.
- *
- * Output is streamed straight to a file, never through the session's 128 KB
- * circular buffer: a route log runs to tens of MB, so the buffer would discard
- * everything but the tail.
- */
+/** Tracks background ORFS make runs, streaming output to disk instead of the session buffer. */
 export class FlowJobRegistry {
   private readonly jobs = new Map<string, FlowJob>();
   private readonly children = new Map<string, ChildProcess>();
@@ -167,11 +153,7 @@ export class FlowJobRegistry {
     this.jobs.set(jobId, job);
 
     const stream = fs.createWriteStream(logPath, { flags: "a" });
-    // createWriteStream opens asynchronously, so a log path that is unwritable
-    // -- removed, out of space, permissions -- surfaces here rather than
-    // above. A stream error with no listener is an uncaught exception that
-    // takes the server down, so record it on the job and let the run continue:
-    // losing the log is not a reason to lose the run.
+    // Handle async open/write errors so an unwritable log does not crash the server or abort the run.
     let streamFailed = false;
     stream.on("error", (err: Error) => {
       streamFailed = true;
@@ -185,11 +167,9 @@ export class FlowJobRegistry {
     try {
       child = spawn(this.makeBinary, argv, {
         cwd,
-        // No shell: overrides reach make as argv entries, never as something a
-        // shell could reinterpret. Detached so the run gets its own process
-        // group -- killing only `make` would strand the grandchild openroad,
-        // exactly the orphan case scenario 10 found on this host.
+        // Pass overrides directly to make without shell interpolation. The caller validates them separately.
         shell: false,
+        // Create a process group so cancellation can signal OpenROAD grandchildren.
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -205,9 +185,7 @@ export class FlowJobRegistry {
     child.stderr?.pipe(stream, { end: false });
 
     child.on("error", (err) => {
-      // Finish only once the log stream has closed. Resolving waiters while the
-      // stream is still flushing lets a caller (or a test's cleanup) race the
-      // async file close -- an ENOTEMPTY on the run directory.
+      // Let queued log writes finish before settling a spawn error when the stream is healthy.
       let settled = false;
       const done = (): void => {
         if (settled) return;
@@ -230,10 +208,7 @@ export class FlowJobRegistry {
             ? "succeeded"
             : "failed";
 
-      // Finish only once the log has actually flushed. The child closing says
-      // nothing about the pipe into the file being drained, so reporting the
-      // job done here lets a caller poll immediately and read a partial log --
-      // a truncated result that looks complete.
+      // Wait for queued log writes before finalizing the job when the log stream is healthy.
       let settled = false;
       const done = (): void => {
         if (settled) return;
@@ -258,7 +233,6 @@ export class FlowJobRegistry {
         job.error = `Flow run exceeded ${timeoutSeconds}s and was terminated`;
         this._killTree(jobId);
       }, timeoutSeconds * 1000);
-      // A pending run must not hold the process open on shutdown.
       timer.unref?.();
       this.timers.set(jobId, timer);
     }
@@ -350,8 +324,7 @@ export class FlowJobRegistry {
     const job = this.jobs.get(jobId);
     if (child === undefined || job?.pid == null) return;
 
-    // Negative pid targets the process group, so make's children -- the
-    // openroad processes actually doing the work -- go down with it.
+    // Negative pid signals the entire detached process group, including child openroad processes.
     const signalGroup = (signal: NodeJS.Signals): void => {
       try {
         process.kill(-job.pid!, signal);
@@ -392,7 +365,6 @@ export class FlowJobRegistry {
     }
     this.children.delete(job.jobId);
 
-    // Mirrors the .orfs-eval-logs/*.status convention already in the repo.
     try {
       fs.writeFileSync(job.statusPath, `RC=${code ?? ""}\nSTATUS=${status}\n`);
     } catch {

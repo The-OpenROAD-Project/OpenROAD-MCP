@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# =============================================================================
-# setup-ubuntu.sh — Install OpenROAD-MCP dependencies on Ubuntu (24.04/26.04)
-# =============================================================================
 set -euo pipefail
 
 echo "Setting up OpenROAD-MCP on Ubuntu..."
@@ -25,8 +22,6 @@ if command -v node &>/dev/null; then
     [[ "$node_major" =~ ^[0-9]+$ ]] || node_major=0
 fi
 
-# package.json declares "node": ">=22" — any major >= 22 already satisfies it,
-# not only exactly 22.
 if [ "$node_major" -lt 22 ]; then
     echo "Installing Node.js 22..."
     curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -

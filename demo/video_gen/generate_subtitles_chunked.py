@@ -110,7 +110,6 @@ Generate subtitles ONLY for the specified time range {start_ts} to {end_ts}.
     if not response.text:
         return []
 
-    # Parse subtitles
     return parse_subtitle_response(response.text, start_time)
 
 
@@ -129,7 +128,6 @@ def parse_subtitle_response(response_text: str, offset_seconds: float = 0) -> li
         end_time = match.group(3).replace(".", ",")
         text = match.group(4).strip()
 
-        # Only include subtitles that are reasonably within the expected time range
         start_secs = timestamp_to_seconds(start_time)
         if abs(start_secs - offset_seconds) < 120:  # Within 2 minutes of expected offset
             subtitles.append(
@@ -186,23 +184,19 @@ def main() -> None:
         print("Error: GEMINI_API_KEY not set")
         return
 
-    # Get video duration
     print(f"📹 Analyzing video: {video_path}")
     duration = get_video_duration(str(video_path))
     print(f"✓ Video duration: {duration:.1f} seconds ({duration / 60:.1f} minutes)")
 
-    # Calculate chunks
     chunk_duration = args.chunk_duration
     num_chunks = int(duration // chunk_duration) + (1 if duration % chunk_duration > 0 else 0)
     print(f"📊 Processing in {num_chunks} chunks of {chunk_duration}s each")
 
-    # Upload video once
     client = genai.Client(api_key=api_key)
     print("\n⬆️  Uploading video...")
     video_file = client.files.upload(file=str(video_path))
     print(f"✓ Upload complete: {video_file.uri}")
 
-    # Wait for processing
     if video_file.name:
         print("⏳ Processing video...")
         while video_file.state and video_file.state.name != "ACTIVE":
@@ -210,7 +204,6 @@ def main() -> None:
             video_file = client.files.get(name=video_file.name)
         print("✓ Video ready")
 
-    # Generate subtitles for each chunk
     all_subtitles = []
 
     for i in range(num_chunks):
@@ -227,16 +220,14 @@ def main() -> None:
         else:
             print("   ⚠ No subtitles generated for this chunk")
 
-        # Small delay to avoid rate limits
+        # Avoid API rate limits between chunks.
         if i < num_chunks - 1:
             time.sleep(1)
 
-    # Sort and renumber subtitles
     all_subtitles.sort(key=lambda s: timestamp_to_seconds(s.start_time))
     for i, sub in enumerate(all_subtitles, 1):
         sub.index = i
 
-    # Save output
     output_path = args.output or f"{video_path.stem}_subtitles.srt"
     save_srt(all_subtitles, output_path)
 

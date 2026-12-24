@@ -12,12 +12,10 @@ const EXEC_RESULT_TOKEN_BUDGET = 80;
 const SESSION_LIST_EMPTY_BUDGET = 30;
 const COMPACT_SAVINGS_MIN_PCT = 10.0;
 
-/** Rough token estimate: 1 token ~4 chars (OpenAI tokenizer rule of thumb). */
 function tokenEstimate(text: string): number {
   return Math.max(1, Math.floor(text.length / 4));
 }
 
-/** Serialize a domain object to the wire format via toSnakeCase. */
 function wireFormat(obj: Record<string, unknown>): string {
   return JSON.stringify(toSnakeCase(obj));
 }
@@ -96,22 +94,13 @@ describe("Token Efficiency", () => {
   });
 
   it("pinned token counts remain stable across refactors", () => {
-    // These counts pin the exact wire format. If they change, a field was added,
-    // renamed, or removed - update after verifying the schema change is intentional.
+    // Pinned wire-format token ceilings; update only on intentional schema changes.
     const minimal = wireFormat(minimalExecResult() as unknown as Record<string, unknown>);
     const emptyList = wireFormat(
       InteractiveSessionListResult.parse({ sessions: [], totalCount: 0, activeCount: 0, error: null }) as unknown as Record<string, unknown>,
     );
-    // Token counts (floor(len/4)) measured on first run - update if schema changes.
-    //
-    // Raised from 45 when a command result gained truncated / bytes_discarded /
-    // total_bytes: 148 -> 202 chars, 37 -> 50 tokens. That ~13-token cost is
-    // paid on every result and is deliberate -- the three fields together are
-    // what let a caller prove a result is complete rather than assume it, and
-    // reporting them only on truncation would remove that evidence from the
-    // common path.
-    expect(tokenEstimate(minimal)).toBeLessThanOrEqual(55);   // 202 chars
-    expect(tokenEstimate(emptyList)).toBeLessThanOrEqual(20); // 61 chars
+    expect(tokenEstimate(minimal)).toBeLessThanOrEqual(55);
+    expect(tokenEstimate(emptyList)).toBeLessThanOrEqual(20);
   });
 });
 

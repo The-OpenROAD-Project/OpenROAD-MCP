@@ -27,7 +27,6 @@ import { BaseTool, toSnakeCase } from "./base.js";
 
 const logger = getLogger("tools.interactive");
 
-/** Single-quoted Python-style repr for embedding strings in error messages. */
 function pyRepr(s: string): string {
   const escaped = s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
   return `'${escaped}'`;
@@ -94,10 +93,6 @@ function blockedError(
   return JSON.stringify(toSnakeCase({ ...base, message }));
 }
 
-/**
- * Returns a serialised blocked-error JSON string when the command is rejected
- * by the Tcl whitelist, or null when it is allowed or the whitelist is off.
- */
 function applyWhitelist(
   command: string,
   validator: (cmd: string) => [boolean, string | null],
@@ -143,8 +138,7 @@ export class QueryShellTool extends BaseTool {
       );
       return this.formatResult(result as unknown as Record<string, unknown>);
     } catch (e) {
-      // Tear down an auto-created session so executeCommand failures do not
-      // leak it.
+      // Tear down an auto-created session on failure.
       if (sid === null && resolvedId !== null) {
         this.manager.terminateSession(resolvedId, true).catch(() => { /* best effort */ });
       }
@@ -440,13 +434,7 @@ export class SessionMetricsTool extends BaseTool {
 
 export const InteractiveShellTool = QueryShellTool;
 
-/**
- * Search a session's recent command output.
- *
- * The alternative is re-sending a large result just to find a few lines in it:
- * a single `report_checks` came back at 131 KB in the capability study, and the
- * agent had to work through the whole thing to rank a handful of paths.
- */
+/** Search a session's recent command output. */
 export class GrepSessionOutputTool extends BaseTool {
   constructor(manager: OpenROADManager) {
     super(manager);

@@ -6,7 +6,6 @@ import { InteractiveSession } from "../../src/interactive/session.js";
 import { SessionState } from "../../src/core/models.js";
 import type { SessionDetailedMetrics } from "../../src/core/models.js";
 
-// Stub the InteractiveSession constructor so the manager never spawns a PTY.
 vi.mock("../../src/interactive/session.js", () => {
   return {
     InteractiveSession: vi.fn(),
@@ -97,13 +96,13 @@ function makeMockSession(sessionId: string, alive = true): MockSession {
 
 const MockedSession = vi.mocked(InteractiveSession);
 
-/** Park the next session's handshake so a create stays in flight on demand.
- * Must be a plain function, not an arrow, so `new` still works. */
+/** Park the next session's handshake so a create stays in flight on demand. */
 function stallNextHandshake(): { handshakeStarted: Promise<void>; release: () => void } {
   let release!: () => void;
   let signalStarted!: () => void;
   const handshakeStarted = new Promise<void>((r) => (signalStarted = r));
 
+  // Regular function (not arrow) so `new InteractiveSession()` remains constructable.
   MockedSession.mockImplementationOnce(function (this: unknown, sessionId: string) {
     const mock = makeMockSession(sessionId);
     mock.verifyResponsive = vi.fn().mockImplementation(async () => {
@@ -123,8 +122,7 @@ describe("OpenROADManager", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     created = [];
-    // Each `new InteractiveSession(id)` yields a fresh mock the test can inspect.
-    // A regular function (not an arrow) is required so it is constructable.
+    // Regular function (not arrow) so `new InteractiveSession()` remains constructable.
     MockedSession.mockImplementation(function (this: unknown, sessionId: string) {
       const mock = makeMockSession(sessionId);
       created.push(mock);
@@ -170,8 +168,6 @@ describe("OpenROADManager", () => {
       const slow = manager.createSession({ sessionId: "slow" });
       await handshakeStarted;
 
-      // A second session stuck in its handshake must not stall unrelated
-      // lifecycle work; before, this awaited the full handshake timeout.
       await expect(
         Promise.race([
           manager.listSessions().then(() => "listed"),
@@ -190,8 +186,6 @@ describe("OpenROADManager", () => {
       const first = limited.createSession({ sessionId: "s1" });
       await handshakeStarted;
 
-      // Startup happens outside the lock now, so the reserved-but-unspawned
-      // slot is the only thing keeping concurrent creates under the cap.
       await expect(limited.createSession({ sessionId: "s2" })).rejects.toThrow(/Maximum session limit/);
 
       release();
@@ -200,8 +194,6 @@ describe("OpenROADManager", () => {
 
     it("falls back to the default buffer size when bufferSize is 0", async () => {
       await manager.createSession({ sessionId: "zero", bufferSize: 0 });
-      // InteractiveSession is constructed with (sessionId, bufferSize); a 0 must
-      // not reach it - it would yield a zero-capacity buffer that drops output.
       expect(MockedSession).toHaveBeenCalledWith("zero", expect.any(Number));
       const bufArg = MockedSession.mock.calls[0]![1] as number;
       expect(bufArg).toBeGreaterThan(0);
@@ -224,8 +216,6 @@ describe("OpenROADManager", () => {
       await manager.createSession({ sessionId: "s1" });
       const result = await manager.executeCommand("s1", "report_wns");
       expect(created[0]!.runCommand).toHaveBeenCalledWith("report_wns", expect.any(Number));
-      // readOutput cannot tell a finished command from a quiet one, so the
-      // command path must never fall back to it.
       expect(created[0]!.readOutput).not.toHaveBeenCalled();
       expect(result.output).toBe("ok");
     });
@@ -239,7 +229,6 @@ describe("OpenROADManager", () => {
     it("falls back to the default timeout when timeoutMs is 0", async () => {
       await manager.createSession({ sessionId: "s1" });
       await manager.executeCommand("s1", "report_wns", 0);
-      // 0 must not be forwarded as an instant timeout; runCommand gets the default.
       const timeoutArg = created[0]!.runCommand.mock.calls[0]![1] as number;
       expect(timeoutArg).toBeGreaterThan(0);
     });
@@ -260,8 +249,6 @@ describe("OpenROADManager", () => {
       await manager.createSession({ sessionId: "s1" });
       await manager.terminateSession("s1", true);
       expect(created[0]!.terminate).toHaveBeenCalledWith(true);
-      // terminate() handles teardown; cleanup() must not be called again here
-      // (it would clear the buffer and double-tear-down the PTY).
       expect(created[0]!.cleanup).not.toHaveBeenCalled();
       expect(manager.getSessionCount()).toBe(0);
     });
@@ -277,12 +264,9 @@ describe("OpenROADManager", () => {
     });
 
     it("skips in-progress placeholders instead of throwing", async () => {
-      // A session whose start() never resolves leaves a null placeholder in the
-      // map (createSession holds the lock). terminateAllSessions must not try to
-      // terminate it (which would throw "still being created").
       MockedSession.mockImplementationOnce(function (this: unknown, sessionId: string) {
         const mock = makeMockSession(sessionId);
-        mock.start.mockReturnValue(new Promise<void>(() => {})); // never resolves
+        mock.start.mockReturnValue(new Promise<void>(() => {}));
         created.push(mock);
         return mock as unknown as InteractiveSession;
       } as unknown as (sessionId: string) => InteractiveSession);
@@ -314,7 +298,7 @@ describe("OpenROADManager", () => {
       const metrics = await manager.sessionMetrics();
       expect(metrics.manager.totalSessions).toBe(2);
       expect(metrics.manager.activeSessions).toBe(2);
-      expect(metrics.aggregate.totalCommands).toBe(6); // 3 per mock session
+      expect(metrics.aggregate.totalCommands).toBe(6);
       expect(metrics.sessions).toHaveLength(2);
     });
   });
@@ -323,8 +307,8 @@ describe("OpenROADManager", () => {
     it("terminates idle sessions and leaves active ones", async () => {
       await manager.createSession({ sessionId: "idle" });
       await manager.createSession({ sessionId: "busy" });
-      created[0]!.isIdleTimeout.mockReturnValue(true); // "idle"
-      created[1]!.isIdleTimeout.mockReturnValue(false); // "busy"
+      created[0]!.isIdleTimeout.mockReturnValue(true);
+      created[1]!.isIdleTimeout.mockReturnValue(false);
 
       const cleaned = await manager.cleanupIdleSessions(300, true);
       expect(cleaned).toBe(1);
@@ -340,15 +324,12 @@ describe("OpenROADManager", () => {
     it("throws SessionError when the session is still being created", async () => {
       MockedSession.mockImplementationOnce(function (this: unknown, sessionId: string) {
         const mock = makeMockSession(sessionId);
-        mock.start.mockReturnValue(new Promise<void>(() => {})); // never resolves
+        mock.start.mockReturnValue(new Promise<void>(() => {}));
         created.push(mock);
         return mock as unknown as InteractiveSession;
       } as unknown as (sessionId: string) => InteractiveSession);
       void manager.createSession({ sessionId: "pending" });
-      // Flush microtasks so createSession's exclusive callback runs far enough
-      // to set the null placeholder before start()'s never-resolving promise
-      // parks it — cleanupLock.runExclusive and _cleanupTerminatedSessions
-      // each add an await hop.
+      // Flush microtasks so createSession registers the null placeholder before start() parks.
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
@@ -467,7 +448,7 @@ describe("OpenROADManager", () => {
     it("force-cleans a session dead long past the grace period, keyed off terminatedAt", async () => {
       await manager.createSession({ sessionId: "s1" });
       created[0]!.checkAlive.mockReturnValue(false);
-      created[0]!.terminatedAt = new Date(Date.now() - 120_000); // 120s > 60s threshold
+      created[0]!.terminatedAt = new Date(Date.now() - 120_000);
 
       const infos = await manager.listSessions();
       expect(infos).toHaveLength(0);

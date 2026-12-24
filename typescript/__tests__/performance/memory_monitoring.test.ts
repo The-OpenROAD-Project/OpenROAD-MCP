@@ -44,7 +44,6 @@ class MemoryMonitor {
   private snapshots: Array<{ label: string; rssMb: number; heapUsedMb: number }> = [];
 
   takeSnapshot(label: string): void {
-    // Hint to V8 GC if available (requires --expose-gc flag; safe to omit)
     if (typeof global.gc === "function") global.gc();
     const mem = process.memoryUsage();
     this.snapshots.push({
@@ -73,7 +72,7 @@ function getFdCount(): number {
   try {
     return fs.readdirSync("/proc/self/fd").length;
   } catch {
-    return -1; // /proc not available (macOS)
+    return -1;
   }
 }
 
@@ -108,7 +107,6 @@ describe("Memory Monitoring", () => {
     mon.takeSnapshot("end");
     const rssDiff = mon.rss("start", "end");
     console.log(`  session creation leak: RSS diff ${rssDiff.toFixed(1)}MB`);
-    // RSS granularity is one OS page (typically 4MB); allow 12MB headroom
     expect(rssDiff).toBeLessThan(12);
   });
 
@@ -128,7 +126,7 @@ describe("Memory Monitoring", () => {
 
     await manager.terminateSession(id);
     mon.takeSnapshot("after");
-    // Use heap (not RSS) for the leak check - heap tracks actual JS allocations
+    // Check heap rather than RSS to measure JS allocations.
     const leaked = mon.heap("start", "after");
     console.log(`  long running: during +${duringDiff.toFixed(1)}MB, heap leaked ${leaked.toFixed(1)}MB`);
     expect(leaked).toBeLessThanOrEqual(5);
@@ -148,7 +146,6 @@ describe("Memory Monitoring", () => {
     const totalDiff = mon.rss("before", "loaded");
     const perSession = totalDiff / N;
     console.log(`  concurrent sessions: total +${totalDiff.toFixed(1)}MB = ${perSession.toFixed(2)}MB/session`);
-    // Allow generous headroom - RSS reporting is coarse at process level
     expect(perSession).toBeLessThan(2);
 
     await manager.cleanupAll();
@@ -170,13 +167,10 @@ describe("Memory Monitoring", () => {
     const fdAfter = getFdCount();
     const fdDiff = fdAfter - fdBefore;
     console.log(`  FD leak: before=${fdBefore} after=${fdAfter} diff=${fdDiff}`);
-    // Small tolerance: OS may cache a few FDs, node-pty releases them on cleanup
     expect(fdDiff).toBeLessThanOrEqual(5);
   });
 
   it.skip("stability simulation: 24-hour scaled run (enable manually, takes ~24s)", async () => {
-    // Simulates 24 hours of operation at 1s/hour, 100 ops/hour.
-    // Enable to validate memory_growth_rate < 0.2 MB/hour.
     const mon = new MemoryMonitor();
     mon.takeSnapshot("start");
 

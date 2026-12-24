@@ -132,8 +132,6 @@ describe("InteractiveSession", () => {
       await session.sendCommand("with newline\n");
       expect(session.commandCount).toBe(2);
 
-      // A line editor in raw mode accepts CR, not LF; sending LF can leave the
-      // command unsubmitted in the edit buffer.
       await vi.waitFor(() => {
         expect(mockPty.writeInput).toHaveBeenCalledTimes(2);
       });
@@ -146,8 +144,6 @@ describe("InteractiveSession", () => {
       await session.start(["openroad", "-no_init"]);
       (mockPty.isProcessAlive as ReturnType<typeof vi.fn>).mockReturnValue(true);
 
-      // Each inner line has to be accepted by the editor too, so an LF left in
-      // the middle would strand everything after it in the edit buffer.
       await session.sendCommand("set a 1\nset b 2");
 
       await vi.waitFor(() => {
@@ -234,9 +230,6 @@ describe("InteractiveSession", () => {
     });
 
     it("drains buffered output instead of throwing when session terminates before readOutput is called (fast-exit race)", async () => {
-      // Simulate: sendCommand("exit\n") returns, onData fires and appends final
-      // output, then onExit fires and flips state to TERMINATED, all before
-      // the caller has a chance to call readOutput.
       await session.outputBuffer.append("% Exiting OpenROAD\r\n");
       session.state = SessionState.TERMINATED;
 
@@ -248,9 +241,6 @@ describe("InteractiveSession", () => {
     });
 
     it("signals shutdown when readOutput detects terminated session so writer task does not loop indefinitely", async () => {
-      // Spy on the private method to verify readOutput() calls it directly.
-      // Scenario: _state was flipped to TERMINATED externally (e.g. via the
-      // setter) without calling _signalShutdown().
       const signalShutdown = vi.spyOn(session as unknown as { _signalShutdown: () => void }, "_signalShutdown");
 
       session.state = SessionState.TERMINATED;
@@ -278,12 +268,9 @@ describe("InteractiveSession", () => {
     });
 
     it("cannot detect completion: returns the echo as success while the command is still running", async () => {
-      // Characterisation test, not aspirational. readOutput stops after
-      // MAX_COMMAND_COMPLETION_WINDOW of silence, so a command that echoes
-      // immediately and then thinks for 400ms looks finished and successful.
-      // This is why executeCommand routes through runCommand instead; if you
-      // are tempted to use readOutput for a command, read this first.
-      await session.outputBuffer.append("read_db /tmp/big.odb\r\n"); // PTY echo
+      // Characterisation test: documents why executeCommand uses runCommand instead
+      // of readOutput (which stops after MAX_COMMAND_COMPLETION_WINDOW of silence).
+      await session.outputBuffer.append("read_db /tmp/big.odb\r\n");
       setTimeout(() => {
         void session.outputBuffer.append("real result arrives late\r\n");
       }, 400);
@@ -299,12 +286,6 @@ describe("InteractiveSession", () => {
   describe("runCommand (sentinel-based completion)", () => {
     const NONCE_RE = /join \{ORMCP DONE (\S+)\}/;
 
-    /**
-     * Drive the mock PTY like a real one: echo every written line back, then
-     * after `thinkMs` of silence emit the command's output followed by the
-     * sentinel. `thinkMs` is the whole point -- it reproduces a command that
-     * stays quiet longer than the old 100ms completion window.
-     */
     function wirePty(opts: {
       thinkMs: number;
       output: string;
@@ -313,7 +294,6 @@ describe("InteractiveSession", () => {
     }): void {
       const { thinkMs, output, emitSentinel = true, chunkSize } = opts;
       (mockPty.writeInput as ReturnType<typeof vi.fn>).mockImplementation((data: string) => {
-        // A terminal echoes the submitted line back as CRLF.
         void session.outputBuffer.append(data.replace(/\r$/, "\r\n"));
         const match = NONCE_RE.exec(data);
         if (!match) return;
@@ -322,9 +302,6 @@ describe("InteractiveSession", () => {
           if (chunkSize === undefined) {
             void session.outputBuffer.append(output);
           } else {
-            // A real PTY delivers a long report in many small reads, not one
-            // giant write; chunking reproduces the eviction pattern that
-            // actually loses output in production.
             for (let i = 0; i < output.length; i += chunkSize) {
               void session.outputBuffer.append(output.slice(i, i + chunkSize));
             }
@@ -339,9 +316,6 @@ describe("InteractiveSession", () => {
     });
 
     it("waits for a command that stays silent well past the 100ms completion window", async () => {
-      // The regression that shipped: readOutput() saw the PTY echo, waited
-      // MAX_COMMAND_COMPLETION_WINDOW (100ms), saw nothing more, and returned
-      // the echo as a successful empty result while OpenROAD was still working.
       wirePty({ thinkMs: 400, output: "wns max -0.485\r\n" });
 
       const result = await session.runCommand("report_wns", 5000);
@@ -457,9 +431,6 @@ describe("InteractiveSession", () => {
     });
 
     it("verifyResponsive rejects a session whose line editor never accepts input", async () => {
-      // The VM failure: the process is alive and echoes every submitted line
-      // back cleanly, but never runs it. The echo alone must not satisfy the
-      // probe, which is why the probe token is assembled at runtime.
       (mockPty.writeInput as ReturnType<typeof vi.fn>).mockImplementation((data: string) => {
         void session.outputBuffer.append(data.replace(/\r$/, "\r\n"));
       });
@@ -480,14 +451,10 @@ describe("InteractiveSession", () => {
       wirePty({ thinkMs: 10, output: "ORMCP-READY-OK\r\n" });
       await session.verifyResponsive(2000);
 
-      // The probe ran through runCommand, so its output was being retained and
-      // charged to the retention budget like a user command.
       const probe = await session.grepOutput("ORMCP-READY-OK");
       expect(probe.totalMatches).toBe(0);
       expect(probe.retainedChars).toBe(0);
 
-      // It also consumed command number 1 before verifyResponsive reset the
-      // counter, so the caller's first real command collided with it.
       wirePty({ thinkMs: 10, output: "wns max -0.485\r\n" });
       await session.runCommand("report_checks", 2000);
 
@@ -501,7 +468,6 @@ describe("InteractiveSession", () => {
 
       const result = await session.runCommand("long_running_thing", 400);
 
-      // A truncated result must not be presented as a completed, failed one.
       expect(result.error).toMatch(/CommandTimeout/);
     });
 
@@ -514,7 +480,6 @@ describe("InteractiveSession", () => {
     });
 
     describe("truncation reporting", () => {
-      // The session under test is built with a 1024-character buffer.
       const CAP = 1024;
 
       it("reports a complete result as untruncated and leaves output untouched", async () => {
@@ -530,9 +495,6 @@ describe("InteractiveSession", () => {
       });
 
       it("reports buffer capacity rather than the always-zero residual", async () => {
-        // The S3 bug: buffer_size reported outputBuffer.size, but a result is
-        // only built after the buffer has been drained, so it was always 0 --
-        // the one field that could have signalled truncation was inert.
         wirePty({ thinkMs: 10, output: "ok\r\n" });
 
         const result = await session.runCommand("report_wns", 2000);
@@ -549,8 +511,6 @@ describe("InteractiveSession", () => {
         expect(result.truncated).toBe(true);
         expect(result.bytesDiscarded).toBeGreaterThan(0);
         expect(result.totalBytes).toBeGreaterThanOrEqual(huge.length);
-        // Everything the command produced is either returned or accounted for
-        // as discarded, and what comes back never exceeds the cap.
         expect(result.totalBytes - result.bytesDiscarded).toBeLessThanOrEqual(CAP);
       });
 
@@ -598,7 +558,6 @@ describe("InteractiveSession", () => {
 
       (mockPty.isProcessAlive as ReturnType<typeof vi.fn>).mockReturnValue(false);
 
-      // getInfo() is the read-only health-check path described in the bug report
       await session.getInfo();
 
       expect(session.state).toBe(SessionState.TERMINATED);
@@ -651,9 +610,6 @@ describe("InteractiveSession", () => {
 
       await session.terminate(false);
 
-      // pty.cleanup() must run to dispose _dataDisposable, _exitDisposable,
-      // and drain _exitResolvers; otherwise post-kill data bursts keep
-      // appending and waitForExit() callers hang forever.
       expect(mockPty.cleanup).toHaveBeenCalledOnce();
     });
   });
@@ -753,7 +709,6 @@ describe("InteractiveSession", () => {
 
       capturedOnData?.("burst");
 
-      // Give the rejected promise's .catch() a tick to run
       await new Promise<void>((r) => setTimeout(r, 5));
 
       expect(session.state).toBe(SessionState.TERMINATED);
@@ -778,8 +733,7 @@ describe("InteractiveSession", () => {
 
       await exactChunkSession.start(["openroad"]);
 
-      // Exactly READ_CHUNK_SIZE chars - must take the `<=` branch: single append
-      const exact = "12345678"; // exactly 8 chars
+      const exact = "12345678";
       capturedOnData?.(exact);
 
       await new Promise<void>((r) => setTimeout(r, 5));
@@ -792,10 +746,9 @@ describe("InteractiveSession", () => {
     });
 
     it("large onData burst is sliced into READ_CHUNK_SIZE chunks before buffering", async () => {
-      // Use a small READ_CHUNK_SIZE so the test doesn't need megabytes of data
       const smallChunkSession = new InteractiveSession(
         "chunk-test",
-        1024 * 1024, // large buffer so nothing is evicted
+        1024 * 1024,
         new Settings({ READ_CHUNK_SIZE: 8, ENABLE_COMMAND_VALIDATION: false }),
       );
       const smallChunkMock = makeMockPty();
@@ -815,12 +768,9 @@ describe("InteractiveSession", () => {
 
       await smallChunkSession.start(["openroad"]);
 
-      // Fire a 25-character burst - with chunkSize=8 this produces exactly 4 chunks
-      // (8 + 8 + 8 + 1 = 25 chars across 4 append calls)
-      const burst = "AAAAAAAABBBBBBBBCCCCCCCCD"; // 8+8+8+1 = 25 chars
+      const burst = "AAAAAAAABBBBBBBBCCCCCCCCD";
       capturedSmallOnData?.(burst);
 
-      // Give the async appends a tick to settle
       await new Promise<void>((r) => setTimeout(r, 5));
 
       expect(smallChunkSession.outputBuffer.chunkCount).toBe(4);
@@ -857,7 +807,6 @@ describe("InteractiveSession", () => {
 
       await session.sendCommand("trigger");
 
-      // Give the writer loop a tick to process and hit the throw
       await new Promise<void>((r) => setTimeout(r, 20));
 
       expect(mockPty.writeInput).toHaveBeenCalled();
@@ -873,10 +822,8 @@ describe("InteractiveSession", () => {
       await session.start(["echo"]);
       await session.sendCommand("trigger");
 
-      // Let the writer loop hit the throw and transition state
       await new Promise<void>((r) => setTimeout(r, 20));
 
-      // State is TERMINATED - sendCommand must reject, not queue silently
       await expect(session.sendCommand("after-failure")).rejects.toThrow(SessionTerminatedError);
     });
   });
@@ -890,7 +837,6 @@ describe("InteractiveSession", () => {
     it("detects OpenROAD Error: pattern in output", async () => {
       await session.outputBuffer.append('Error: design top not found\n');
       const result = await session.readOutput(100);
-      // _detectErrors normalises to "Design not found: <name>"
       expect(result.error).toMatch(/Design not found: top/);
     });
 
@@ -901,9 +847,6 @@ describe("InteractiveSession", () => {
     });
 
     it("detects OpenROAD [ERROR CODE-NNNN] lines, which have no colon", async () => {
-      // The dry-run failure: repair_timing printed [ERROR RSZ-0089] and the
-      // tool still returned error: null because only "Error:" / "ERROR:" were
-      // recognised. Warnings must stay non-errors.
       await session.outputBuffer.append(
         "[WARNING EST-0027] no estimated parasitics. Using wire load models.\n" +
           "[ERROR RSZ-0089] Could not find a resistance value for any corner. Cannot evaluate max wire length for buffer.\n",
@@ -940,7 +883,6 @@ describe("InteractiveSession", () => {
     });
 
     it("detects error pattern through ANSI escape codes (strips before matching)", async () => {
-      // ANSI codes wrapping the error text - must strip before regex matching
       await session.outputBuffer.append("\x1b[31mError: design top not found\x1b[0m\n");
       const result = await session.readOutput(100);
       expect(result.error).toMatch(/Design not found: top/);
@@ -980,7 +922,6 @@ describe("InteractiveSession", () => {
     });
 
     it("bounds commandHistory at MAX_COMMAND_HISTORY, dropping the oldest", async () => {
-      // Large queue so rapid sends never hit the input-queue-full guard.
       const s = new InteractiveSession("hist-cap", 1024, new Settings({ SESSION_QUEUE_SIZE: 1_000_000 }));
       s.pty = makeMockPty();
       await s.start();
@@ -989,7 +930,6 @@ describe("InteractiveSession", () => {
       for (let i = 1; i <= total; i++) await s.sendCommand(`c${i}`);
 
       expect(s.commandHistory).toHaveLength(MAX_COMMAND_HISTORY);
-      // Oldest entries dropped: first retained command_number is total - MAX + 1.
       expect(s.commandHistory[0]!.commandNumber).toBe(total - MAX_COMMAND_HISTORY + 1);
       await s.cleanup();
     });
@@ -1006,7 +946,7 @@ describe("InteractiveSession", () => {
     it("getCommandHistory applies a limit and sorts most-recent-first", async () => {
       await session.sendCommand("cmd_a");
       await session.sendCommand("cmd_b");
-      // Pin timestamps so the sort is deterministic regardless of wall-clock resolution.
+      // Pin timestamps so sort order is deterministic.
       session.commandHistory[0]!.timestamp = "2024-01-01T00:00:00.000Z";
       session.commandHistory[1]!.timestamp = "2024-01-01T00:00:01.000Z";
 
@@ -1044,9 +984,6 @@ describe("InteractiveSession", () => {
     });
 
     it("setSessionTimeout drives the uptime-based is_timed_out flag", async () => {
-      // is_timed_out compares configured timeout against wall-clock uptime
-      // (distinct from idle timeout). Push createdAt into the past so uptime
-      // deterministically exceeds the configured 1s timeout.
       session.setSessionTimeout(1);
       expect(session.sessionTimeoutSeconds).toBe(1);
       session.createdAt.setTime(Date.now() - 10_000);
@@ -1110,8 +1047,6 @@ describe("InteractiveSession output search", () => {
   });
 
   it("finds output from a command that has already returned", async () => {
-    // The regression: runCommand drains the circular buffer to empty, so a
-    // search over the live buffer alone finds nothing once the command is done.
     let out = "wns max -0.485\r\ntns max -12.3\r\n";
     session.pty = makePty(session, () => out);
     await session.start(["openroad"]);
@@ -1198,9 +1133,6 @@ describe("InteractiveSession output search", () => {
   });
 
   it("retries literally when a valid regex matches nothing", async () => {
-    // `dpath.a_reg[0]` compiles fine but means "…a_reg followed by 0", so it
-    // matches nothing -- worse than a syntax error, because the caller is told
-    // there are no matches when it is the pattern that is wrong.
     let out = "net dpath.a_reg[0] loaded\r\n";
     session.pty = makePty(session, () => out);
     await session.start(["openroad"]);

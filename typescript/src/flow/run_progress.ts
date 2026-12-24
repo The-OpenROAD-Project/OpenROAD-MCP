@@ -1,16 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/**
- * How much of the tail of a run log is read on each poll. A route log runs to
- * tens of MB and is polled repeatedly, so the whole file is never read.
- */
+/** Tail window read per poll so multi-MB route logs are never read in full. */
 export const LOG_TAIL_BYTES = 64 * 1024;
 
-/** Default number of trailing log lines returned to a caller. */
 export const DEFAULT_RECENT_LINES = 50;
 
-// Progress markers, verified against the real ibex route log from scenario 8.
 const ITERATION_LINE = /Start (\d+)(?:st|nd|rd|th) optimization iteration/g;
 const COMPLETING_LINE = /Completing (\d+)% with (\d+) violations/g;
 const VIOLATION_TOTAL_LINE = /Number of violations = (\d+)/g;
@@ -18,7 +13,6 @@ const VIOLATION_TOTAL_LINE = /Number of violations = (\d+)/g;
 const RESOURCE_LINE =
   /cpu time = (\d+):(\d+):(\d+), elapsed time = (\d+):(\d+):(\d+), memory = ([\d.]+) \(MB\), peak = ([\d.]+) \(MB\)/g;
 
-/** Last capture of a global regex, or null when it never matched. */
 function lastMatch(text: string, re: RegExp): RegExpMatchArray | null {
   re.lastIndex = 0;
   let last: RegExpMatchArray | null = null;
@@ -34,13 +28,10 @@ function toSeconds(h: string, m: string, s: string): number {
 }
 
 export interface RunProgress {
-  /** ORFS stage currently executing, from the newest *.tmp.log. */
+  /** ORFS stage currently executing, from the newest `*.tmp.log`. */
   currentStage: string | null;
-  /** Detailed-route optimization iteration, when routing. */
   iteration: number | null;
-  /** Percent through the current iteration. */
   percent: number | null;
-  /** Live DRC violation count from the most recent progress line. */
   violations: number | null;
   /** Violation total reported at the end of an iteration. */
   iterationViolations: number | null;
@@ -50,17 +41,7 @@ export interface RunProgress {
   peakMemoryMb: number | null;
 }
 
-/**
- * Derive structured progress from a run log tail.
- *
- * Scenario 8 backgrounded `make route` and was, in its own words, "reduced to
- * tail/grep-ing a raw log and ps/stat-ing files". These are the same signals it
- * was grepping for by hand, parsed once and served properly.
- *
- * CPU and memory come from OpenROAD's own DRT-0267 line rather than from
- * `pidusage` on the make pid: pidusage does not aggregate children, and the
- * process actually consuming the machine is a grandchild `openroad`.
- */
+/** Parse progress and DRT-0267 resource metrics from a run log tail (`pidusage` on `make` misses grandchild `openroad`). */
 export function parseRunProgress(tail: string, currentStage: string | null): RunProgress {
   const iterationMatch = lastMatch(tail, ITERATION_LINE);
   const completingMatch = lastMatch(tail, COMPLETING_LINE);
@@ -84,15 +65,7 @@ export function parseRunProgress(tail: string, currentStage: string | null): Run
   };
 }
 
-/**
- * The stage ORFS is running right now.
- *
- * ORFS writes each stage through `run_command.py --log .../<stem>.tmp.log
- * --append --tee`, renaming it to `<stem>.log` once the stage succeeds. So the
- * newest `.tmp.log` names the stage in flight. Reading that rather than
- * parsing make's echoed recipe keeps this working across ORFS releases that
- * renumber their stages.
- */
+/** Return the newest `*.tmp.log` stem in `logsDir`, which ORFS renames to `*.log` on stage completion. */
 export function detectCurrentStage(logsDir: string): string | null {
   let entries: string[];
   try {
@@ -109,7 +82,7 @@ export function detectCurrentStage(logsDir: string): string | null {
       const { mtimeMs } = fs.statSync(path.join(logsDir, entry));
       if (newest === null || mtimeMs > newest.mtimeMs) newest = { stem, mtimeMs };
     } catch {
-      /* raced with the rename to .log; skip it */
+      /* raced with rename to .log */
     }
   }
   return newest?.stem ?? null;
@@ -117,9 +90,7 @@ export function detectCurrentStage(logsDir: string): string | null {
 
 export interface LogTail {
   lines: string[];
-  /** Total bytes in the log, not just the portion read. */
   totalBytes: number;
-  /** True when the log holds more than the lines returned. */
   truncated: boolean;
 }
 
@@ -139,8 +110,7 @@ export function readLogTail(logPath: string, maxLines = DEFAULT_RECENT_LINES): L
     const buffer = Buffer.allocUnsafe(readBytes);
     fs.readSync(fd, buffer, 0, readBytes, totalBytes - readBytes);
     const text = buffer.toString("utf8");
-    // A partial read almost certainly starts mid-line; drop that fragment
-    // rather than presenting a truncated line as a whole one.
+    // Drop the first line when reading from a nonzero offset, because it may be partial.
     const all = text.split(/\r?\n/);
     if (readBytes < totalBytes && all.length > 0) all.shift();
     while (all.length > 0 && all[all.length - 1] === "") all.pop();
@@ -156,7 +126,6 @@ export function readLogTail(logPath: string, maxLines = DEFAULT_RECENT_LINES): L
   }
 }
 
-/** Read the tail as raw text, for the progress parser. */
 export function readLogTailText(logPath: string): string {
   return readLogTail(logPath, Number.MAX_SAFE_INTEGER).lines.join("\n");
 }

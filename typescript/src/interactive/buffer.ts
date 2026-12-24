@@ -23,12 +23,7 @@ export class CircularBuffer {
     return this._chunks.length;
   }
 
-  /**
-   * Characters dropped on overflow since the last takeDiscarded().
-   *
-   * Overflow silently deletes the oldest output, so a caller that does not
-   * know this number cannot tell a complete result from a mutilated one.
-   */
+  /** Characters dropped on overflow since the last `takeDiscarded()`. */
   get discardedChars(): number {
     return this._discardedChars;
   }
@@ -49,8 +44,6 @@ export class CircularBuffer {
         this._discardedChars += old.length;
       }
 
-      // A single chunk larger than maxSize is truncated to its last maxSize
-      // bytes so capacity is never permanently exceeded.
       if (this._totalSize > this.maxSize) {
         const chunk = this._chunks[0]!;
         this._chunks[0] = chunk.slice(chunk.length - this.maxSize);
@@ -66,11 +59,7 @@ export class CircularBuffer {
     }
   }
 
-  /**
-   * Return the discard count and reset it, so the next command starts from
-   * zero. Per-command accounting needs a reset point: a cumulative-only
-   * counter would report a previous command's loss as this one's.
-   */
+  /** Return and reset the overflow discard count for per-command accounting. */
   async takeDiscarded(): Promise<number> {
     const release = await this._mutex.acquire();
     try {
@@ -124,10 +113,7 @@ export class CircularBuffer {
         resolve(available);
       };
 
-      // Re-check _dataAvailable under the mutex: runExclusive is async, so
-      // append() can fire between the fast-path check above and the push
-      // below, drain an empty _resolvers, and release, leaving wakeUp
-      // unnoticed and the caller waiting the full timeout.
+      // Re-check under the mutex so an append() after the fast-path check cannot miss this waiter.
       this._mutex.runExclusive(() => {
         if (this._dataAvailable) {
           wakeUp(true);

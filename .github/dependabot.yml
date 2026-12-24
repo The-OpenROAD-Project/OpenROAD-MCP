@@ -3,9 +3,6 @@ version: 2
 # Batch routine updates for weekly review.
 # Security updates remain alert-driven and outside these groups.
 # A high version-update limit prevents the default five-PR bottleneck.
-
-# There is no uv entry. PR #168 removed the Python distribution and its
-# pyproject.toml, so the repository has no Python dependencies to update.
 updates:
   - package-ecosystem: npm
     directory: /typescript

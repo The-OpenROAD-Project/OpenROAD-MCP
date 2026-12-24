@@ -83,9 +83,7 @@ describe("PTY Integration", () => {
   });
 
   it("error handling: invalid command throws PTYError or exits non-zero", async () => {
-    // node-pty behavior is platform-specific: on Linux spawn() throws synchronously
-    // for a missing executable; on macOS the process entry is created and onExit
-    // fires immediately with a non-zero code.
+    // On Linux spawn() throws for missing executables; on macOS onExit fires with a non-zero code.
     try {
       await handler.createSession(["/nonexistent/command_xyz"]);
       const code = await handler.waitForExit(2000);
@@ -158,10 +156,7 @@ describe("PTY Integration", () => {
     );
     const code = await handler.waitForExit(10000);
     expect(code).toBe(0);
-    // Process exit and data delivery are separate events: the child can be
-    // reaped while its last chunks are still in flight, which on a fast runner
-    // leaves the collector nearly empty. Wait for the output the same way the
-    // other tests here do, rather than asserting the instant it exits.
+    // Process exit and data delivery are separate events; wait for the last chunk to arrive.
     await waitUntil(() => output().includes("line 100"), 5000);
     expect(output().length).toBeGreaterThan(1000);
     expect(output()).toContain("line 1");

@@ -62,7 +62,6 @@ describe("validateTarget", () => {
   });
 
   it("rejects a target that would become a make flag", () => {
-    // Without an allowlist this reaches make as an argument, not a goal.
     expect(() => validateTarget("-f/tmp/evil.mk")).toThrow(ValidationError);
     expect(() => validateTarget("--eval=$(shell id)")).toThrow(ValidationError);
   });
@@ -102,8 +101,6 @@ describe("validateOverrides", () => {
   });
 
   it("rejects variables that control how make executes recipes", () => {
-    // shell:false stops a shell reinterpreting a value, but make will happily
-    // use an overridden SHELL to run every recipe.
     for (const key of ["SHELL", "MAKESHELL", "MAKE", "MAKEFLAGS", "PATH", "LD_PRELOAD"]) {
       expect(() => validateOverrides({ [key]: "/bin/sh" })).toThrow(/controls how make executes/);
     }
@@ -231,8 +228,6 @@ describe("RunOrfsStageTool", () => {
   it("attaches stage metrics once a run succeeds", async () => {
     const logsDir = path.join(tmpDir, "logs", "nangate45", "gcd", "base");
     fs.mkdirSync(logsDir, { recursive: true });
-    // Written by the run itself, as ORFS would: results are only attributed to
-    // a job when the stage file postdates the job's start.
     const registry = new FlowJobRegistry(
       stub(
         "writes_cts.sh",
@@ -248,7 +243,6 @@ describe("RunOrfsStageTool", () => {
     );
 
     expect(result.stages[0].stage).toBe("4_1_cts");
-    // Repeated keys survive as arrays, exactly as read_orfs_metrics returns them.
     expect(result.stages[0].metrics.cts__utilization__before__dpl).toEqual([76.7787, 82.1146]);
     expect(result.stages[0].metrics.cts__timing__setup__ws).toBe(-0.113089);
   });
@@ -256,9 +250,6 @@ describe("RunOrfsStageTool", () => {
 
 describe("GetOrfsJobTool and CancelOrfsJobTool", () => {
   it("does not report a previous run's metrics as this job's results", async () => {
-    // `make` with an up-to-date target exits in milliseconds having written
-    // nothing. The stage files from the last run are still on disk, and
-    // returning them turns "nothing happened" into a green QoR report.
     const logsDir = path.join(tmpDir, "logs", "nangate45", "gcd", "base");
     fs.mkdirSync(logsDir, { recursive: true });
     const stale = path.join(logsDir, "4_1_cts.json");

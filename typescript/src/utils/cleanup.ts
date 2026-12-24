@@ -5,8 +5,7 @@ const logger = getLogger("cleanup");
 
 type CleanupHandler = () => Promise<void> | void;
 
-// Coordinates graceful shutdown: waitForShutdown() blocks until a signal or transport close
-// triggers it, and a signal also arms an unref'd force-exit timer as a safety net.
+/** Coordinates graceful shutdown on signals or transport close. Signals also start an unref'd force-exit timer. */
 export class CleanupManager {
   private shutdownInitiated = false;
   private readonly handlers: CleanupHandler[] = [];
@@ -26,8 +25,7 @@ export class CleanupManager {
       logger.info(
         `Received ${signal}, shutting down (forcing exit in ${FORCE_EXIT_DELAY_SECONDS}s if it hangs)`,
       );
-      // Force-exit safety net: exits non-zero since a forced exit is abnormal. Unref'd so it
-      // never keeps the event loop alive on its own.
+      // Unref'd force-exit safety net; exits non-zero if graceful shutdown hangs.
       const timer = setTimeout(() => {
         logger.error(
           `Graceful shutdown did not complete within ${FORCE_EXIT_DELAY_SECONDS}s; forcing exit`,
@@ -41,7 +39,6 @@ export class CleanupManager {
     process.on("SIGINT", onSignal);
   }
 
-  // Unblocks waitForShutdown(); idempotent against repeated signals/close events.
   triggerShutdown(): void {
     if (this.shutdownInitiated) return;
     this.shutdownInitiated = true;
@@ -63,5 +60,4 @@ export class CleanupManager {
   }
 }
 
-// Global cleanup manager instance (matches server.py's module-level singleton).
 export const cleanupManager = new CleanupManager();

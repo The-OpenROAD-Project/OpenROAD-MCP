@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# =============================================================================
-# setup-macos.sh — Install OpenROAD-MCP dependencies on macOS
-# =============================================================================
 set -euo pipefail
 
 echo "Setting up OpenROAD-MCP on macOS..."
@@ -20,8 +17,6 @@ if command -v node &>/dev/null; then
     [[ "$node_major" =~ ^[0-9]+$ ]] || node_major=0
 fi
 
-# package.json declares "node": ">=22" — any major >= 22 already satisfies it,
-# not only exactly 22.
 if [ "$node_major" -lt 22 ]; then
     if ! command -v brew &>/dev/null; then
         echo "Homebrew is required to install Node.js. Install it from https://brew.sh and re-run this script." >&2

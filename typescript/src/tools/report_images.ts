@@ -22,21 +22,12 @@ const logger = getLogger("tools.report_images");
 
 const MAX_IMAGE_SIZE_MB = 50;
 
-/**
- * Longest-edge ladder walked when an image does not fit its byte budget.
- * Each rung is tried at descending WebP quality before the next rung down, so
- * detail is traded away gradually instead of collapsing straight to the floor.
- */
+// Step down quality before resolution when an image exceeds its byte budget.
 const RESIZE_LADDER_FACTOR = 0.75;
 const QUALITY_LADDER = [85, 70, 55] as const;
-/** Safety valve on the search, not a tuning knob. It has to clear the whole
- * default ladder or the cap silently truncates it: 1568px down to the 512px
- * floor at 0.75 is five size rungs, times three quality rungs, is fifteen. At
- * the old 12 a full-size image never reached its smallest rung -- the one rung
- * that exists for images nothing else fits. */
+// Safety cap clearing the full default ladder (5 size rungs x 3 quality rungs = 15).
 const MAX_ENCODE_ATTEMPTS = 24;
 
-/** An MCP content block: a real image block, or accompanying text. */
 export type ContentBlock =
   | { type: "image"; data: string; mimeType: string }
   | { type: "text"; text: string };
@@ -46,11 +37,7 @@ export interface ImageContentResult {
   isError: boolean;
 }
 
-/**
- * Resolve the image budget, tolerating a settings object that predates these
- * fields or supplies a nonsense value. A missing knob must fall back to the
- * documented default, never propagate NaN into sharp.
- */
+// Fall back to defaults for missing or non-positive settings so NaN never reaches sharp.
 function resolveImageBudget(overrideKb?: number | null): {
   maxSizeKb: number;
   maxDimension: number;
@@ -74,7 +61,6 @@ function resolveImageBudget(overrideKb?: number | null): {
   };
 }
 
-/** MIME type for a base64 payload, so callers can emit a real image block. */
 function mimeTypeForFormat(format: string): string {
   return format === "png" ? "image/png" : "image/webp";
 }
@@ -154,29 +140,13 @@ function availableRuns(reportsBase: string): string[] {
   }
 }
 
-/**
- * Report image extensions.
- *
- * ORFS does not consistently name these: depending on the build, save_images
- * writes `final_all.webp` or `final_all.webp.png` (a PNG carrying a doubled
- * extension). Matching only `.webp` silently finds nothing on the latter, so
- * accept both and let the decoder sort out the actual format.
- */
+// Accept .webp.png (PNG with doubled extension emitted by some ORFS builds), .webp, and .png.
 const IMAGE_EXTENSIONS = [".webp.png", ".webp", ".png"];
 
 export function isReportImage(filename: string): boolean {
   return IMAGE_EXTENSIONS.some((ext) => filename.toLowerCase().endsWith(ext));
 }
 
-/**
- * Format of the bytes actually returned, which is not always WebP.
- *
- * Only the compression path re-encodes; images small enough to send as-is are
- * returned byte-for-byte from disk. Since `.webp.png` files really are PNG,
- * reporting a blanket "webp" would misdescribe the payload to any consumer that
- * trusts this field instead of sniffing the header.
- */
-/** Strip the report-image extension, including the doubled `.webp.png` form. */
 function stripImageExtension(filename: string): string {
   const lower = filename.toLowerCase();
   for (const ext of IMAGE_EXTENSIONS) {
@@ -212,26 +182,13 @@ interface CompressResult {
   format: string;
 }
 
-/**
- * Load an image, resizing only as far as its byte budget actually requires.
- *
- * The previous implementation guessed a scale factor from the raw file size in
- * one shot (`sqrt(targetBytes / originalSize)`), which ignores that the output
- * is re-encoded as WebP. It over-shrank badly -- a 1099x1099 render landed on
- * the 256x256 floor, a 35x reduction, which is unreadable for the congestion
- * and IR-drop heatmaps these tools exist to show.
- *
- * Instead: cap the long edge at `maxDimension`, encode, and step down a
- * quality/size ladder only while the result still exceeds budget. Most images
- * now pass through at full resolution.
- */
 async function loadAndCompressImage(
   imagePath: string,
   overrideMaxSizeKb?: number | null,
 ): Promise<CompressResult> {
   const { maxSizeKb, maxDimension, minDimension } = resolveImageBudget(overrideMaxSizeKb);
   const originalSize = fs.statSync(imagePath).size;
-  // base64 inflates by 4/3, so the byte budget is 3/4 of the stated KB budget.
+  // Base64 inflates by 4/3, so the byte budget is 3/4 of maxSizeKb.
   const targetBytes = Math.floor((maxSizeKb * 1024 * 3) / 4);
 
   const rawFallback = (
@@ -265,9 +222,6 @@ async function loadAndCompressImage(
   const origH = meta.height ?? null;
   const sniffedFormat = meta.format === "png" ? "png" : "webp";
 
-  // Already within budget and within the resolution ceiling: hand back the
-  // original bytes untouched. This is the common case now that the budget is
-  // measured in MB rather than 15 KB.
   const longEdge = Math.max(origW ?? 0, origH ?? 0);
   if (originalSize <= targetBytes && (longEdge === 0 || longEdge <= maxDimension)) {
     return rawFallback(sniffedFormat, origW, origH);
@@ -283,12 +237,7 @@ async function loadAndCompressImage(
     let best: { buf: Buffer; dim: number; quality: number } | null = null;
     let attempts = 0;
 
-    // Quality is shed before resolution. A congestion or routing image carries
-    // its signal in fine wire and via detail, which downsampling destroys
-    // outright, while WebP quality loss degrades it gracefully -- so every
-    // quality rung is tried at the current size before the image is made
-    // smaller. The previous order inverted this and returned a 512px q85
-    // thumbnail where a full-resolution q70 encoding was within budget.
+    // Shed quality before resolution so fine routing/congestion detail survives as long as possible.
     while (attempts < MAX_ENCODE_ATTEMPTS) {
       for (const quality of QUALITY_LADDER) {
         if (attempts >= MAX_ENCODE_ATTEMPTS) break;
@@ -303,8 +252,6 @@ async function loadAndCompressImage(
           .toBuffer();
 
         if (buf.length <= targetBytes) return await describeEncoded(buf, dim, quality);
-        // Remember the smallest encoding produced, so a budget that nothing
-        // satisfies still returns the closest image rather than raw bytes.
         if (best === null || buf.length < best.buf.length) best = { buf, dim, quality };
       }
       if (dim <= minDimension) break;
@@ -316,8 +263,6 @@ async function loadAndCompressImage(
       { imagePath, maxSizeKb, resultBytes: best.buf.length },
       "Image could not be squeezed within its base64 budget; returning the smallest encoding produced",
     );
-    // Report the quality that actually produced this buffer; the fallback used
-    // to hardcode the last ladder rung and mislabel a q85 encoding as q55.
     return await describeEncoded(best.buf, best.dim, best.quality);
   } catch (e) {
     logger.warn({ err: e, imagePath }, "Image compression failed; returning raw bytes with null dims");
@@ -329,8 +274,7 @@ async function loadAndCompressImage(
     requestedDim: number,
     quality: number,
   ): Promise<CompressResult> {
-    // Read the dimensions back off the encoded buffer: `fit: "inside"`
-    // preserves aspect ratio, so the short edge is not `requestedDim`.
+    // Read encoded dimensions because fit: "inside" preserves aspect ratio.
     let outW: number | null = requestedDim;
     let outH: number | null = requestedDim;
     try {
@@ -355,12 +299,11 @@ async function loadAndCompressImage(
   }
 }
 
-/** Last-resort format guess when the bytes cannot be sniffed. */
 function formatFromExtension(filename: string): string {
   return filename.toLowerCase().endsWith(".png") ? "png" : "webp";
 }
 
-/** Lists .webp report images for a specific platform/design/run. */
+/** Lists report images for a specific platform/design/run. */
 export class ListReportImagesTool extends BaseTool {
   constructor(manager: OpenROADManager) {
     super(manager);
@@ -413,9 +356,6 @@ export class ListReportImagesTool extends BaseTool {
       }
 
       if (files.length === 0) {
-        // An empty result is ambiguous: no images generated, or images present
-        // under a name we do not recognise. Say which, so a caller is never
-        // left guessing whether the run or the tool is at fault.
         let hint = "No report images found in this run directory.";
         try {
           const others = fs
@@ -492,13 +432,7 @@ export class ReadReportImageTool extends BaseTool {
     super(manager);
   }
 
-  /**
-   * Read an image and return the legacy JSON payload, base64 included.
-   *
-   * `maxSizeKb` overrides the configured IMAGE_MAX_BASE64_KB budget for this
-   * call, for the occasional case where a caller wants a deliberately small
-   * thumbnail or a deliberately large one.
-   */
+  /** Read an image and return the JSON payload including base64 `image_data`. */
   async execute(
     platform: string,
     design: string,
@@ -654,15 +588,7 @@ export class ReadReportImageTool extends BaseTool {
     }
   }
 
-  /**
-   * Read an image and return it as MCP content blocks.
-   *
-   * The base64 payload goes in a real `image` block so a vision model can see
-   * it. Returning it inside a text block -- as this tool used to -- delivered
-   * 33 KB of unreadable base64 to a model that then tried, and failed, to
-   * decode it by hand. The accompanying text block carries the metadata only,
-   * with `image_data` stripped so the payload is not sent twice.
-   */
+  /** Return an image block and a metadata-only text block, or only text when there is no image. */
   async executeContent(
     platform: string,
     design: string,
@@ -682,7 +608,6 @@ export class ReadReportImageTool extends BaseTool {
     const imageData = parsed["image_data"];
     const metadata = parsed["metadata"] as { format?: string } | null | undefined;
     if (typeof imageData !== "string" || imageData.length === 0) {
-      // An error result: no image to show, so the JSON is the whole answer.
       return { blocks: [{ type: "text", text: json }], isError: parsed["error"] != null };
     }
 

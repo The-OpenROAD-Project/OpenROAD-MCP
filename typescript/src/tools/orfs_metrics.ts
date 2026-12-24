@@ -12,14 +12,7 @@ import {
 import { BaseTool } from "./base.js";
 import { checkQor } from "./qor_check.js";
 
-/**
- * Stage aliases, tried before a plain substring match.
- *
- * ORFS metric keys carry a namespace (`globalroute__*`) while the files on
- * disk are numbered by step (`5_1_grt.json`), so a caller who knows a metric
- * name has no way to guess the filename. These map both the namespaces and
- * the everyday stage names onto stem fragments.
- */
+// Map ORFS metric namespaces onto stage filename fragments.
 const NAMESPACE_ALIASES: Record<string, string> = {
   placeopt: "place_resized",
   detailedplace: "place_dp",
@@ -29,7 +22,7 @@ const NAMESPACE_ALIASES: Record<string, string> = {
   finish: "report",
 };
 
-/** Everyday stage names, mapped to the numeric prefix ORFS gives that group. */
+// Map stage group names onto ORFS numeric prefixes.
 const GROUP_ALIASES: Record<string, string> = {
   synth: "1_",
   synthesis: "1_",
@@ -42,41 +35,26 @@ const GROUP_ALIASES: Record<string, string> = {
   finish: "6_",
 };
 
-/** Per-stage cap on returned log lines, so one noisy stage cannot swamp a result. */
 const MAX_LOG_LINES = 50;
 
-/** ORFS tags its own diagnostics; free-text lines mentioning "error" are noise. */
+// Match ORFS tagged diagnostics only, ignoring untagged prose.
 const ERROR_LINE = /^\s*\[ERROR\s+[^\]]*\]/;
 const WARNING_LINE = /^\s*\[WARNING\s+[^\]]*\]/;
 
-/** A metric value as ORFS writes it, or an array when the file repeated the key. */
 export type MetricValue = unknown;
 
 export interface ParsedMetrics {
   metrics: Record<string, MetricValue>;
-  /** Keys that appeared more than once and are therefore arrays. */
   repeatedMetrics: string[];
 }
 
 /**
- * Parse an ORFS stage metrics file without losing repeated keys.
- *
- * ORFS appends a block of metrics per sub-run, so a single file legitimately
- * contains the same key more than once -- `4_1_cts.json` has 63 key
- * occurrences across 55 distinct keys, with `cts__utilization__before__dpl`
- * recorded as both 76.7787 and 82.1146. `JSON.parse` keeps only the last
- * occurrence and reports nothing, so a naive reader silently drops the earlier
- * pass. A reviver cannot recover them either: duplicates are collapsed while
- * the object is built, before any reviver runs.
- *
- * So: validate with `JSON.parse`, then walk the text collecting top-level
- * key/value spans in file order. The walk tracks nesting depth and string
- * state rather than pattern-matching, so an object- or array-valued metric
- * cannot desynchronise it.
+ * Parse an ORFS stage JSON file without losing repeated top-level keys.
+ * ORFS appends a block per sub-run so keys legitimately repeat; `JSON.parse`
+ * collapses duplicates before any reviver runs, so we validate with `JSON.parse`
+ * then walk top-level key/value spans in file order.
  */
 export function parseMetricsPreservingDuplicates(text: string): ParsedMetrics {
-  // Validate first so a malformed file produces a clean JSON error rather than
-  // a confusing failure part-way through the scan.
   const validated: unknown = JSON.parse(text);
   if (validated === null || typeof validated !== "object" || Array.isArray(validated)) {
     throw new SyntaxError("Metrics file must contain a JSON object at the top level");
@@ -90,10 +68,9 @@ export function parseMetricsPreservingDuplicates(text: string): ParsedMetrics {
     while (i < n && /\s/.test(text[i]!)) i += 1;
   };
 
-  /** Consume one JSON string starting at a quote, returning its parsed value. */
   const readString = (): string => {
     const start = i;
-    i += 1; // opening quote
+    i += 1;
     while (i < n) {
       const ch = text[i]!;
       if (ch === "\\") {
@@ -109,7 +86,6 @@ export function parseMetricsPreservingDuplicates(text: string): ParsedMetrics {
     throw new SyntaxError("Unterminated string in metrics file");
   };
 
-  /** Consume one JSON value, returning its parsed form. */
   const readValue = (): unknown => {
     skipWhitespace();
     const start = i;
@@ -138,7 +114,6 @@ export function parseMetricsPreservingDuplicates(text: string): ParsedMetrics {
       }
       throw new SyntaxError("Unterminated object or array in metrics file");
     }
-    // A bare literal: number, true, false or null.
     while (i < n && !",}\n\r\t ".includes(text[i]!)) i += 1;
     return JSON.parse(text.slice(start, i).trim());
   };
@@ -183,13 +158,7 @@ export function parseMetricsPreservingDuplicates(text: string): ParsedMetrics {
   return { metrics, repeatedMetrics };
 }
 
-/**
- * Find the platform a design belongs to.
- *
- * `platform` is optional so a caller can ask for a design by name alone, which
- * is how people actually refer to them ("gcd", "ibex"). Ambiguity is reported
- * rather than guessed at.
- */
+/** Resolve the platform for `design`, throwing if missing or ambiguous. */
 export function resolvePlatform(design: string, platform?: string | null): string {
   const settings = getSettings();
   const platforms = settings.platforms;
@@ -225,7 +194,6 @@ export function resolvePlatform(design: string, platform?: string | null): strin
   );
 }
 
-/** Stage stems that have a metrics file, plus those that only have a log. */
 function availableStems(logsDir: string): { withMetrics: string[]; logOnly: string[] } {
   let entries: string[];
   try {
@@ -245,11 +213,8 @@ function availableStems(logsDir: string): { withMetrics: string[]; logOnly: stri
 }
 
 /**
- * Map a requested stage onto the stems actually present.
- *
- * Resolution is by discovery rather than a hardcoded stem table: ORFS
- * renumbers stages between releases, and a table would silently return nothing
- * on a tree that had moved on.
+ * Resolve a stage name, metric namespace, or exact stem against discovered stems.
+ * Uses discovery rather than a hardcoded stem table because ORFS renumbers stages between releases.
  */
 export function resolveStages(stems: string[], stage: string): string[] {
   const wanted = stage.trim().toLowerCase();
@@ -279,11 +244,9 @@ export interface LogDiagnostics {
   warnings: string[];
   errorCount: number;
   warningCount: number;
-  /** True when more diagnostics existed than are listed. */
   truncated: boolean;
 }
 
-/** Pull ORFS's own tagged diagnostics out of a stage log. */
 export function extractLogDiagnostics(logPath: string, relPath: string): LogDiagnostics | null {
   let text: string;
   try {
@@ -317,7 +280,6 @@ export function extractLogDiagnostics(logPath: string, relPath: string): LogDiag
   };
 }
 
-/** Structured failure, matching the error-code style the image tools use. */
 function failure(error: string, message: string): string {
   return JSON.stringify({
     platform: null,
@@ -333,17 +295,7 @@ function failure(error: string, message: string): string {
   });
 }
 
-/**
- * Read ORFS per-stage metrics and the tagged diagnostics from each stage log.
- *
- * It judges QoR only when asked (`checkQor`): then it sends the selected stage
- * metrics to the QoR dashboard and returns its verdict against the latest
- * master build. ORFS keeps no rule thresholds in the flow tree.
- *
- * This exists because the capability study found ~39% of all shell calls were
- * agents doing exactly this by hand with find/cat/jq/grep -- the single
- * largest category of MCP bypass.
- */
+/** Read ORFS per-stage metrics, tagged log diagnostics, and optional QoR dashboard verdicts. */
 export class ReadOrfsMetricsTool extends BaseTool {
   constructor(manager: OpenROADManager) {
     super(manager);
@@ -427,8 +379,7 @@ export class ReadOrfsMetricsTool extends BaseTool {
           metrics = parsed.metrics;
           repeatedMetrics = parsed.repeatedMetrics;
         } catch (e) {
-          // A stage that crashed can leave a half-written metrics file. Say so
-          // rather than dropping the stage: its log usually explains why.
+          // Report malformed metrics on the stage rather than dropping its log diagnostics.
           stageError = `MalformedMetrics: ${(e as Error).message}`;
         }
       }
