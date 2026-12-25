@@ -38,9 +38,9 @@
     "@types/pidusage": "^2.0.5",
     "@types/sharp": "^0.32.0",
     "@vitest/coverage-v8": "^5.1.0",
-    "oxlint": "1.97.0",
+    "oxlint": "1.98.0",
     "tsx": "^4.22.4",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vitest": "^5.1.0"
   },
   "dependencies": {
