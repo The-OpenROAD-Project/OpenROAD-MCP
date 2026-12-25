@@ -1,11 +1,4 @@
-/**
- * Shared fixture-building helpers for the golden test suite and the generator.
- *
- * Both generate_golden.ts (the fixture writer) and the golden tests
- * (schema_parity.test.ts, tool_manifest.test.ts) import from here. Keeping
- * one source of truth means a model field change only needs to be updated in
- * this file; the generator and all tests pick it up automatically.
- */
+/** Shared fixture builders and tool-manifest normalizer for `generate_golden.ts` and golden tests. */
 
 import { toSnakeCase } from "../../src/tools/base.js";
 import {
@@ -26,16 +19,8 @@ import {
   SessionState,
 } from "../../src/core/models.js";
 
-// ---------------------------------------------------------------------------
-// Fixed sentinels
-// ---------------------------------------------------------------------------
-
 export const TS = "2026-01-01T00:00:00";
 export const SID = "sess-0001";
-
-// ---------------------------------------------------------------------------
-// Fixture object builders
-// ---------------------------------------------------------------------------
 
 export const detailedMetrics = (sessionId = SID): SessionDetailedMetrics => ({
   sessionId,
@@ -98,14 +83,6 @@ export const deadInfo: InteractiveSessionInfo = {
   state: null,
   error: "Session failed to start",
 };
-
-// ---------------------------------------------------------------------------
-// Wire-format cases map
-//
-// Each entry serializes the production-equivalent TypeScript object the same
-// way production does: BaseTool.formatResult -> toSnakeCase for plain
-// interfaces, zod.parse then toSnakeCase for schema-backed results.
-// ---------------------------------------------------------------------------
 
 export const cases: Record<string, () => unknown> = {
   interactive_exec_result_success: () => {
@@ -225,14 +202,7 @@ export const cases: Record<string, () => unknown> = {
     toSnakeCase(ReadImageResult.parse({ error: "Image not found: foo.png" })),
 };
 
-// ---------------------------------------------------------------------------
-// Tool-manifest normalization helpers
-//
-// Collapses incidental schema differences between serializers (e.g. zod's
-// min/max/$schema noise, anyOf nullable patterns) down to the base type name
-// and a required flag. Used by both the generator and tool_manifest.test.ts.
-// ---------------------------------------------------------------------------
-
+// Collapse serializer schema noise down to base type and required flag.
 export type JsonSchema = {
   properties?: Record<string, { type?: string; anyOf?: { type?: string }[] }>;
   required?: string[];

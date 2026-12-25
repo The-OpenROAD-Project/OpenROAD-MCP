@@ -58,20 +58,16 @@ def burn_subtitles(
     if not subtitle.exists():
         raise FileNotFoundError(f"Subtitle not found: {subtitle_path}")
 
-    # Generate output path if not provided
     if output_path is None:
         output_path = f"{video.stem}_with_subs{video.suffix}"
 
     output = Path(output_path)
 
-    # Build ffmpeg command
-    # Use subtitles filter to burn in the SRT
     subtitle_filter = (
         f"subtitles='{subtitle.absolute()}':force_style='FontName={font_name},"
         f"FontSize={font_size},PrimaryColour=&H{_color_to_hex(font_color)}"
     )
 
-    # Add position
     if position == "top":
         subtitle_filter += ",Alignment=8"  # Top center
     elif position == "center":
@@ -88,8 +84,8 @@ def burn_subtitles(
         "-vf",
         subtitle_filter,
         "-c:a",
-        "copy",  # Copy audio without re-encoding
-        "-y",  # Overwrite output file if exists
+        "copy",
+        "-y",
         str(output.absolute()),
     ]
 
@@ -100,7 +96,6 @@ def burn_subtitles(
     print(f"   Font: {font_name}, Size: {font_size}, Color: {font_color}")
     print()
 
-    # Run ffmpeg
     try:
         subprocess.run(cmd, capture_output=True, text=True, check=True)
         print("✅ Subtitles burned successfully!")
@@ -169,7 +164,6 @@ Note: This process re-encodes the video, which may take time for large files.
 
     args = parser.parse_args()
 
-    # Check ffmpeg
     if not check_ffmpeg():
         print("❌ Error: ffmpeg is not installed or not in PATH")
         print("Install ffmpeg:")

@@ -25,7 +25,6 @@ const EXPECTED_TOOLS = [
   "grep_session_output",
 ].sort();
 
-/** Minimal manager stub: listing tools needs no calls; one round-trip uses listSessions. */
 function makeMockManager(): OpenROADManager {
   return {
     listSessions: vi.fn().mockResolvedValue([]),

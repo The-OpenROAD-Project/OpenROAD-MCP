@@ -29,42 +29,23 @@ import { CircularBuffer } from "./buffer.js";
 import { SessionError, SessionTerminatedError } from "./models.js";
 import { PtyHandler } from "./pty_handler.js";
 
-/**
- * Completion sentinel. After each user command we emit a marker line and read
- * until it appears, which is the only reliable signal that OpenROAD finished:
- * output alone cannot distinguish "still working" from "done", and a quiet
- * period is not a completion signal for commands that think silently for
- * minutes (read_db, repair_timing, detailed route).
- *
- * The Tcl is written so the assembled marker never appears in the PTY's echo of
- * the input line -- `join` builds "ORMCP-DONE-<nonce>" at runtime, so a search
- * for that literal can only match real stdout, never the echoed source.
- */
+// Completion sentinel assembled via Tcl join so PTY echo never contains the literal marker.
 const SENTINEL_MARKER = (nonce: string): string => `ORMCP-DONE-${nonce}`;
 const SENTINEL_COMMAND = (nonce: string): string => `puts "[join {ORMCP DONE ${nonce}} -]"`;
 
-/** Matches any sentinel, including a stale one left by a timed-out command. */
+// Matches any sentinel, including stale ones left by timed-out commands.
 const ANY_SENTINEL_LINE = /ORMCP[-\s]DONE[-\s][0-9a-z]+/i;
 
-/** Pieces of a sentinel line, used to cut it out of a segment it shares with
- * real output without discarding that output. */
 const SENTINEL_TOKEN_HEAD = /ORMCP[-\s]DONE[-\s]/i;
 const SENTINEL_ECHO_PREFIX = 'puts "[join {';
 const SENTINEL_ECHO_SUFFIX = '} -]"';
 const STALE_NONCE = /^[0-9a-z]+/;
 
-/**
- * Startup probe. Uses the same runtime-assembly trick as the sentinel for the
- * same reason: a probe whose token appears verbatim in its own source would be
- * satisfied by the PTY's echo, so a session that echoes every keystroke but
- * executes nothing -- precisely the failure this guards against -- would pass.
- */
+// Startup probe assembled via join so PTY echo alone cannot satisfy readiness.
 const PROBE_COMMAND = `puts "[join {ORMCP READY OK} -]"`;
 const PROBE_TOKEN = "ORMCP-READY-OK";
 
-/** Liveness re-check cadence while blocked waiting for the sentinel. Bounded so
- * a process that dies without emitting output is noticed promptly rather than
- * at the full command timeout. */
+// Recheck liveness while waiting for the sentinel so a silent PTY exit is detected before the command timeout.
 const SENTINEL_POLL_MS = 200;
 
 const ERROR_PATTERNS: Array<[RegExp, string]> = [
@@ -81,9 +62,7 @@ const ERROR_PATTERNS: Array<[RegExp, string]> = [
   [/Error: net ([^\s]+) not found/i, "Net not found: {0}"],
   [/Error: clock ([^\s]+) not found/i, "Clock not found: {0}"],
   [/Error: no clocks defined/i, "No clocks defined"],
-  // OpenROAD's native log format: [ERROR RSZ-0089] message. Must precede the
-  // generic "Error:" rules — those look for a colon, so this form was being
-  // returned as success with the failure sitting in the output text.
+  // Match OpenROAD's [ERROR CODE-NNNN] format before generic colon-based rules.
   [/\[ERROR\s+([A-Z]+-\d+)\]\s*([^\r\n]+)/, "OpenROAD {0}: {1}"],
   [/\[FATAL\s+([A-Z]+-\d+)\]\s*([^\r\n]+)/, "OpenROAD fatal {0}: {1}"],
   [/Error: (.+?)(?:\r?\n|$)/im, "Error: {0}"],
@@ -97,7 +76,6 @@ export class InteractiveSession {
   readonly createdAt: Date;
   commandCount = 0;
 
-  // Activity / history / performance tracking (consumed by the manager).
   lastActivity: Date = new Date();
   readonly commandHistory: CommandHistoryEntry[] = [];
   totalCpuTime = 0;
@@ -106,9 +84,6 @@ export class InteractiveSession {
   sessionTimeoutSeconds: number | null = null;
 
   private _state: SessionState;
-  // Wall-clock time the process actually died, set on the first TERMINATED
-  // transition. Used by the manager's force-cleanup timer; lastActivity would
-  // be wrong because a long-idle session dies far after its last command.
   private _terminatedAt: Date | null = null;
   pty: PtyHandler;
   readonly outputBuffer: CircularBuffer;
@@ -118,21 +93,12 @@ export class InteractiveSession {
   private _isShutdown = false;
   private _sentinelCounter = 0;
   private _writerTask: Promise<void> | null = null;
-  // Serialises terminate()/cleanup() so concurrent callers cannot double-kill
-  // the process or deliver a stale exit code to waiters.
+  // Serialises terminate()/cleanup() against concurrent double-kill.
   private readonly _lifecycleLock = new Mutex();
 
-  /**
-   * Recent command output, kept so it can be searched after the fact.
-   *
-   * runCommand drains the circular buffer to empty, so anything searching the
-   * live buffer finds nothing once a command has returned. Retaining the
-   * cleaned output here is what makes grep over a session's results possible
-   * without re-running the command or re-sending a large result.
-   */
+  // Retained cleaned command outputs for post-command grep (runCommand drains the live buffer).
   private readonly _outputHistory: SessionOutputRecord[] = [];
   private _outputHistoryChars = 0;
-  /** Records dropped to stay inside the retention budget. */
   private _outputHistoryEvicted = 0;
 
   constructor(sessionId: string, bufferSize?: number, private readonly _settings: Settings = getSettings()) {
@@ -159,12 +125,7 @@ export class InteractiveSession {
     return this._terminatedAt;
   }
 
-  /**
-   * Check whether the session is alive, syncing state as a side effect.
-   * If the underlying PTY process has died since the last check, this
-   * transitions _state to TERMINATED and signals the writer to stop.
-   * Named checkAlive (not isAlive) to signal that it is not a pure predicate.
-   */
+  /** Not a pure check: an active session whose PTY has died moves to TERMINATED and signals shutdown. */
   checkAlive(): boolean {
     if (this._state === SessionState.TERMINATED) return false;
 
@@ -199,9 +160,7 @@ export class InteractiveSession {
         env,
         cwd,
         (data: string) => {
-          // node-pty delivers data in push-based bursts with no size limit.
-          // Slicing large deliveries keeps individual buffer chunks small so the
-          // circular buffer's eviction logic bounds memory correctly.
+          // Slice push bursts into READ_CHUNK_SIZE chunks so circular-buffer eviction stays granular.
           const appendChunk = (chunk: string): void => {
             this.outputBuffer.append(chunk).catch(() => {
               this._markDead();
@@ -225,9 +184,7 @@ export class InteractiveSession {
         },
       );
 
-      // Only promote to ACTIVE if the session is still creating. A fast process
-      // death during startup may already have flipped us to TERMINATED via the
-      // onData/onExit handlers; do not resurrect it into an undead ACTIVE state.
+      // Promote only from CREATING so a fast exit during startup stays TERMINATED.
       if (this._state === SessionState.CREATING) {
         this._state = SessionState.ACTIVE;
       }
@@ -251,16 +208,12 @@ export class InteractiveSession {
       );
     }
 
-    // Record the command in history before bumping the counters so the entry's
-    // command_number matches Python (command_count + 1).
     this.commandHistory.push({
       command: command.trim(),
       timestamp: new Date().toISOString(),
       commandNumber: this.commandCount + 1,
       executionStart: Date.now() / 1000,
     });
-    // Bound history so a long-lived session cannot grow it without limit.
-    // command_number keeps increasing, so dropping the oldest entry is safe.
     if (this.commandHistory.length > MAX_COMMAND_HISTORY) {
       this.commandHistory.shift();
     }
@@ -271,27 +224,16 @@ export class InteractiveSession {
     this.lastActivity = new Date();
   }
 
-  /** Queue a line for the writer task without touching history or counters.
-   * Used for the internal completion sentinel, which is bookkeeping rather
-   * than a user command and must not appear in the audit trail. */
+  /** Queue an internal line (e.g. sentinel) without updating command history or counters. */
   private _enqueueRaw(command: string): void {
-    // Every embedded newline is a line the editor has to accept, not just the
-    // final one, so normalise all of them rather than only the terminator.
+    // Normalise embedded newlines to CR so the line editor accepts every line.
     const line = command.replace(/\r?\n/g, PTY_LINE_TERMINATOR).replace(/\r+$/, "");
     this._inputQueue.push(line + PTY_LINE_TERMINATOR);
     const waiters = this._inputWaiters.splice(0);
     for (const w of waiters) w();
   }
 
-  /**
-   * Prove the session can actually execute a command before it is handed out.
-   *
-   * A PTY-attached OpenROAD can come up healthy-looking -- process alive,
-   * prompt printed -- while its line editor never accepts the lines we write,
-   * so every command silently does nothing. Failing here turns that into an
-   * immediate, obvious session-creation error instead of a run's worth of
-   * results that were never computed.
-   */
+  /** Verify the session executes Tcl commands before handing it out (catches echo-only line-editor hangs). */
   async verifyResponsive(timeoutMs = 15000): Promise<void> {
     const result = await this.runCommand(PROBE_COMMAND, timeoutMs, false);
     if (!result.output.includes(PROBE_TOKEN)) {
@@ -304,24 +246,15 @@ export class InteractiveSession {
         this.sessionId,
       );
     }
-    // The probe is plumbing, not user activity; keep it out of the audit trail.
+    // Keep startup probe out of command history and counters.
     this.commandHistory.length = 0;
     this.commandCount = 0;
     this.totalCommandsExecuted = 0;
   }
 
   /**
-   * Send a command and read until it actually completes.
-   *
-   * Prefer this over sendCommand + readOutput: readOutput cannot tell a
-   * finished command from one that has merely gone quiet, so it returns the
-   * PTY's echo as a successful result for anything slower than a few
-   * milliseconds. This waits for an explicit sentinel and reports a real error
-   * when the command does not finish inside timeoutMs.
-   *
-   * `retain` exists for the startup probe, which is plumbing rather than user
-   * activity: its output must not be searchable and must not consume any of
-   * the retention budget.
+   * Send a command and wait for its completion sentinel, returning cleaned output and truncation stats.
+   * Set `retain` to false for internal probes so they do not enter output history.
    */
   async runCommand(
     command: string,
@@ -339,8 +272,7 @@ export class InteractiveSession {
     ).toString(36)}`;
     const marker = SENTINEL_MARKER(nonce);
 
-    // Zero the buffer's discard counter so the result accounts for this
-    // command's loss only, not a previous command's.
+    // Reset discard counter for per-command accounting.
     await this.outputBuffer.takeDiscarded();
 
     await this.sendCommand(command);
@@ -352,9 +284,7 @@ export class InteractiveSession {
       timeoutMs,
     );
 
-    // Output is lost in two places -- evicted from the buffer before we drained
-    // it, and sliced off the read accumulator once it passed the cap -- so both
-    // have to be summed for the total to be honest.
+    // Sum buffer evictions and read-accumulator truncation.
     const bytesDiscarded = discarded + (await this.outputBuffer.takeDiscarded());
     const totalBytes = text.length + bytesDiscarded;
 
@@ -370,17 +300,14 @@ export class InteractiveSession {
     this._recordReadResult(output.length, executionTime);
     if (retain) this._retainOutput(command, output);
 
-    // An incomplete result outranks anything matched inside it: a command that
-    // printed "Error:" and then kept running must not look like it finished.
+    // Timeout/termination outranks error patterns in partial output.
     let error: string | null;
     if (timedOut) {
       error = `CommandTimeout: command did not complete within ${timeoutMs}ms`;
     } else if (died) {
       error = "SessionTerminated: process exited before the command completed";
     } else {
-      // Only the retained tail is inspected, so an error printed in the
-      // discarded head cannot be reported here. The truncation notice
-      // prepended to `output` is what warns the caller of that blind spot.
+      // Only the retained tail is inspected; the truncation notice warns callers when errors may have been discarded.
       error = this._detectErrors(output) ?? null;
     }
 
@@ -398,10 +325,6 @@ export class InteractiveSession {
     };
   }
 
-  /**
-   * Prepend the truncation banner when output was lost, and leave complete
-   * output byte-for-byte untouched.
-   */
   private _withTruncationNotice(
     output: string,
     bytesDiscarded: number,
@@ -412,12 +335,7 @@ export class InteractiveSession {
     return truncationNotice(bytesDiscarded, totalBytes, retained) + output;
   }
 
-  /**
-   * Accumulate output until the sentinel arrives, the deadline passes, or the
-   * process dies. Accumulation is capped at the buffer's configured size,
-   * keeping the tail, so a verbose multi-megabyte command cannot grow the heap
-   * without bound. The sentinel is last, so trimming the front never loses it.
-   */
+  /** Read until marker, deadline, or process death, capping accumulated text at buffer capacity (keeping the tail). */
   private async _readUntilMarker(
     marker: string,
     startTime: number,
@@ -448,23 +366,14 @@ export class InteractiveSession {
       const remaining = timeoutMs - (Date.now() - startTime);
       if (remaining <= 0) return { text, timedOut: true, died: false, discarded };
 
-      // Capped so process death (which appends nothing) is still noticed.
       await this.outputBuffer.waitForData(Math.min(remaining, SENTINEL_POLL_MS));
     }
   }
 
-  /** Remove sentinel echo and marker lines so callers never see the plumbing.
-   * Matches any sentinel, not just the current one, so a marker left behind by
-   * a previously timed-out command cannot leak into a later result. */
+  /** Strip sentinel echoes and markers (including stale ones) while preserving interleaved output. */
   private _stripSentinelLines(text: string, nonce?: string): string {
     if (!ANY_SENTINEL_LINE.test(text)) return text;
-    // Terminals delimit with CR, LF or CRLF, and a line editor emits bare CRs
-    // when it redraws. Splitting on LF alone would leave the sentinel sharing a
-    // segment with real output and discard both.
-    //
-    // The sentinel is typed ahead while the user command runs, so its echo can
-    // be interleaved with that command's output. Only the sentinel text is cut
-    // from a segment; whatever else shares the segment is real output and kept.
+    // Split on CR/LF/CRLF because line-editor redraws emit bare CRs that could otherwise share a line with real output.
     const echoTail = nonce === undefined ? undefined : `${nonce}${SENTINEL_ECHO_SUFFIX}`;
     return text
       .split(/\r\n|[\r\n]/)
@@ -478,7 +387,6 @@ export class InteractiveSession {
       .join("\n");
   }
 
-  /** Cut every sentinel token, plus the echoed Tcl around it, out of a line. */
   private _removeSentinelText(line: string, nonce: string | undefined): string {
     let result = line;
     for (;;) {
@@ -494,11 +402,7 @@ export class InteractiveSession {
     }
   }
 
-  /**
-   * Find where a sentinel token's nonce (and echoed closing syntax) ends.
-   * With the current nonce known, only the characters that actually belong to
-   * it are consumed, so output interleaved right after a truncated echo stays.
-   */
+  // Consume only characters belonging to the current nonce so interleaved output after a truncated echo survives.
   private _sentinelTokenEnd(
     line: string,
     nonceStart: number,
@@ -517,13 +421,11 @@ export class InteractiveSession {
     return line.startsWith(SENTINEL_ECHO_SUFFIX, end) ? end + SENTINEL_ECHO_SUFFIX.length : end;
   }
 
-  /** True for the tail of a sentinel echo split off by interleaved output. */
   private _isSentinelEchoTail(line: string, echoTail: string): boolean {
     const fragment = line.trim();
     return fragment.length > SENTINEL_ECHO_SUFFIX.length && echoTail.endsWith(fragment);
   }
 
-  /** Shared drain-before-reject path for a session that is already dead. */
   private async _drainTerminatedSession(startTime: number): Promise<InteractiveExecResult> {
     this._signalShutdown();
     const chunks = await this.outputBuffer.drainAll();
@@ -555,27 +457,12 @@ export class InteractiveSession {
     };
   }
 
-  /**
-   * Drain whatever output has arrived, using a quiet period as a stop signal.
-   *
-   * This cannot detect command completion -- a command that thinks silently
-   * for longer than MAX_COMMAND_COMPLETION_WINDOW returns here as an empty
-   * success. Use runCommand() for anything that needs to know the command
-   * actually finished; this remains for callers that just want to sample the
-   * buffer.
-   */
+  /** Drain buffered output using a quiet window; use `runCommand()` when completion must be detected. */
   async readOutput(timeoutMs = 1000): Promise<InteractiveExecResult> {
     const startTime = Date.now();
 
     if (!this.checkAlive()) {
-      // Drain-before-reject: a fast-exiting command (e.g. "exit") can flip
-      // _state to TERMINATED between sendCommand and readOutput because
-      // sendCommand is synchronous and the event loop runs onExit at the
-      // next await boundary.  Node.js drains all microtasks before firing
-      // onExit, so any preceding onData appends are already in the buffer.
-      // Return whatever is buffered rather than discarding it.
-      // Also signal shutdown here so the writer task is guaranteed to stop
-      // even when readOutput() is the first caller to observe the dead state.
+      // Stop the writer and return any buffered output after exit. Reject only if the buffer is empty.
       return this._drainTerminatedSession(startTime);
     }
 
@@ -640,9 +527,7 @@ export class InteractiveSession {
       bufferSize: this.outputBuffer.size,
       uptimeSeconds: uptime,
       state: this._state,
-      // Always present so the wire shape matches Python's model_dump, which
-      // emits error:null for every BaseResult. Omitting it here would drop
-      // the key from the serialized session info (and from list entries).
+      // Always include error: null in the serialized session info.
       error: null,
     };
   }
@@ -693,11 +578,7 @@ export class InteractiveSession {
     for (const w of waiters) w();
   }
 
-  /**
-   * Transition to TERMINATED from any non-terminal state (idempotent). Covers
-   * CREATING as well as ACTIVE so a session that dies mid-startup is never left
-   * stranded as an uncollectable CREATING zombie.
-   */
+  // Covers CREATING as well as ACTIVE so a startup death never leaves a CREATING zombie.
   private _markDead(): void {
     if (this._state !== SessionState.TERMINATED && this._state !== SessionState.ERROR) {
       this.state = SessionState.TERMINATED;
@@ -753,8 +634,7 @@ export class InteractiveSession {
     for (const [pattern, template] of ERROR_PATTERNS) {
       const match = pattern.exec(output);
       if (match) {
-        // Function replacement so `$&`/`$1`/`$$` inside the captured error text
-        // are inserted literally, not reinterpreted as replacement patterns.
+        // Function replacer avoids interpreting $&/$1/$$ in captured error text.
         return template
           .replace("{0}", () => (match[1] ?? "").trim())
           .replace("{1}", () => (match[2] ?? "").trim());
@@ -764,12 +644,7 @@ export class InteractiveSession {
     return undefined;
   }
 
-  /**
-   * Update lastActivity and backfill history entries after a read. Walks back
-   * over every trailing entry still missing execution_time, stopping at the
-   * first already-recorded one, so commands batched into a single readOutput
-   * all get timing instead of only the most recent.
-   */
+  // Backfill timing for all trailing unrecorded entries when commands were batched into one read.
   private _recordReadResult(outputLength: number, executionTime: number): void {
     for (let i = this.commandHistory.length - 1; i >= 0; i--) {
       const entry = this.commandHistory[i];
@@ -780,9 +655,8 @@ export class InteractiveSession {
     this.lastActivity = new Date();
   }
 
-  /** Sample CPU/memory from the live process. Best-effort; silently ignores a
-   * dead or inaccessible PID. CPU time is cumulative (assigned, not summed).
-   * Returns current memory MB so callers can avoid a second pidusage() call. */
+  // Best-effort CPU/memory sample; CPU time is cumulative (assigned, not summed),
+  // and returning current memory MB avoids a second pidusage() call.
   private async _updatePerformanceMetrics(): Promise<number> {
     const pid = this.pty.pid;
     if (pid == null) return 0;
@@ -797,8 +671,7 @@ export class InteractiveSession {
     }
   }
 
-  /** True when a configured per-session timeout has been exceeded by uptime.
-   * Distinct from idle timeout - this is wall-clock lifetime, not inactivity. */
+  // Wall-clock lifetime timeout, distinct from idle timeout.
   private _checkSessionTimeout(): boolean {
     if (this.sessionTimeoutSeconds === null) return false;
     const uptime = (Date.now() - this.createdAt.getTime()) / 1000;
@@ -851,11 +724,9 @@ export class InteractiveSession {
       history = history.filter((cmd) => cmd.command.toLowerCase().includes(needle));
     }
 
-    // Sort by timestamp, most recent first.
     history.sort((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0));
 
-    // Only a positive limit slices. A zero or negative limit leaves the list
-    // intact rather than letting `slice(0, -n)` silently drop recent entries.
+    // Ignore non-positive limits so slice(0, -n) cannot drop recent entries.
     if (limit !== undefined && limit > 0) {
       history = history.slice(0, limit);
     }
@@ -882,7 +753,6 @@ export class InteractiveSession {
     return idleTime > idleThresholdSeconds;
   }
 
-  /** Keep a command's output for later searching, oldest evicted first. */
   private _retainOutput(command: string, output: string): void {
     if (output.length === 0) return;
 
@@ -891,8 +761,6 @@ export class InteractiveSession {
       this._settings.OUTPUT_HISTORY_COMMANDS ?? OUTPUT_HISTORY_DEFAULTS.MAX_COMMANDS;
     if (maxChars <= 0 || maxCommands <= 0) return;
 
-    // A single result larger than the whole budget keeps its tail, matching
-    // how the output buffer itself sheds the head.
     const kept = output.length > maxChars ? output.slice(output.length - maxChars) : output;
 
     this._outputHistory.push({
@@ -915,12 +783,9 @@ export class InteractiveSession {
   }
 
   /**
-   * Search retained command output, plus anything still sitting unread in the
-   * live buffer.
-   *
-   * `pattern` is treated as a regular expression, falling back to a substring
-   * search when it does not compile, so a caller passing a bare net name is
-   * never met with a syntax error.
+   * Search retained output for the requested command. Without a command number, also search unread output.
+   * Uses a literal search for an invalid regex. For a valid regex with metacharacters and no hits,
+   * uses the literal results only if they contain a hit.
    */
   async grepOutput(
     pattern: string,
@@ -942,7 +807,6 @@ export class InteractiveSession {
       test = (line: string): boolean => regex.test(line);
       patternKind = "regex";
     } catch {
-      // An uncompilable pattern is a literal, not a user error.
       test = substringTest;
       patternKind = "substring";
     }
@@ -951,7 +815,6 @@ export class InteractiveSession {
       (r) => opts.commandNumber === undefined || r.commandNumber === opts.commandNumber,
     );
     if (opts.commandNumber === undefined) {
-      // Output that has arrived but not yet been consumed by a command.
       const pending = this.outputBuffer.toText(await this.outputBuffer.peekAll());
       if (pending.length > 0) {
         sources.push({
@@ -994,10 +857,7 @@ export class InteractiveSession {
 
     let { matches, totalMatches, searchedLines } = search(test);
 
-    // A pasted instance or net name like `dpath.a_reg[0]` is *valid* regex that
-    // matches nothing, which is worse than a syntax error: the caller is told
-    // there are no matches when it is the pattern that is wrong. Retry such a
-    // pattern literally and say that is what happened.
+    // Retry literally when a valid regex containing metacharacters (e.g. net[0]) matches nothing.
     if (totalMatches === 0 && patternKind === "regex" && /[[\](){}.*+?^$|\\]/.test(pattern)) {
       const literal = search(substringTest);
       if (literal.totalMatches > 0) {
@@ -1009,8 +869,6 @@ export class InteractiveSession {
     return {
       matches,
       totalMatches,
-      // Say plainly when matches were dropped, rather than returning a capped
-      // list that reads like the whole answer.
       truncated: totalMatches > matches.length,
       patternKind,
       searchedCommands: sources.length,
@@ -1020,7 +878,7 @@ export class InteractiveSession {
     };
   }
 
-  /** Matching lines only. Retained for callers that just want the text. */
+  /** Return matching lines from `grepOutput()`. */
   async filterOutput(pattern: string, maxLines = 1000): Promise<string[]> {
     const result = await this.grepOutput(pattern, { maxMatches: maxLines });
     return result.matches.map((m) => m.line);

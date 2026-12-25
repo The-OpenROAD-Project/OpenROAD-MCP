@@ -5,16 +5,7 @@ import { describe, it, expect } from "vitest";
 import { goldenDir } from "./golden_dir.js";
 import { cases } from "./fixture_helpers.js";
 
-// Wire-format serialization golden tests.
-//
-// Each entry in `cases` builds the TypeScript object through the production
-// code path (toSnakeCase / zod.parse) and compares it to the committed JSON
-// fixture in fixtures/. Any change to a model field name, null-vs-missing
-// default, enum representation, or nesting breaks a test here.
-//
-// To update the fixtures after an intentional model change, run:
-//   make golden   (or: cd typescript && npm run generate:golden)
-
+// Regenerate after intentional model changes via `make golden`.
 const GOLDEN_DIR = goldenDir();
 
 function golden(name: string): unknown {

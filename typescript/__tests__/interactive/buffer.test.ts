@@ -78,7 +78,6 @@ describe("CircularBuffer", () => {
       await buf.append("67890");
       await buf.append("ABCDE");
 
-      // "12345" was evicted whole.
       expect(buf.discardedChars).toBe(5);
     });
 
@@ -86,7 +85,6 @@ describe("CircularBuffer", () => {
       const buf = new CircularBuffer(10);
       await buf.append("LARGE_CHUNK_EXCEEDS");
 
-      // 19 characters in, 10 retained.
       expect(buf.discardedChars).toBe(9);
     });
 
@@ -202,13 +200,7 @@ describe("CircularBuffer", () => {
     it("returns true when append fires between fast-path check and runExclusive callback (re-check prevents missed wakeup)", async () => {
       const buf = new CircularBuffer(100);
 
-      // Start waitForData (fast-path sees _dataAvailable = false and enters the Promise)
       const waiter = buf.waitForData(5000);
-
-      // append() fires before runExclusive's callback can push wakeUp into
-      // _resolvers. Without the re-check inside runExclusive, wakeUp would
-      // land in _resolvers after append() already drained an empty list, and
-      // the caller would wait the full 5-second timeout.
       await buf.append("raced data");
 
       const result = await waiter;
@@ -230,7 +222,6 @@ describe("CircularBuffer", () => {
     it("wakes pending waitForData() immediately with false so callers do not hang", async () => {
       const buf = new CircularBuffer(100);
 
-      // Large timeout: clear() must unblock waitForData before it fires.
       const waiter = buf.waitForData(5000);
       await buf.clear();
 

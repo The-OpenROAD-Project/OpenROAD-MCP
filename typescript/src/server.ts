@@ -35,11 +35,6 @@ const VERSION = (
   }
 ).version;
 
-/**
- * Appended to both shell tool descriptions. Output that exceeds the session
- * buffer loses its head, and a result that begins mid-line otherwise reads as
- * a complete answer -- so the caller has to be told these fields exist.
- */
 const TRUNCATION_FIELD_DOC =
   "Results carry `truncated`, `bytes_discarded` and `total_bytes`: when `truncated` is true the " +
   "output lost its beginning to the session buffer and is a PARTIAL answer, so do not treat it as " +
@@ -49,8 +44,6 @@ function text(value: string): { content: [{ type: "text"; text: string }] } {
   return { content: [{ type: "text" as const, text: value }] };
 }
 
-// Builds an McpServer with all 15 tools registered, mirroring Python server.py's wire contract.
-// Accepts an optional manager so tests can inject an isolated/mocked one.
 export function createMcpServer(manager: OpenROADManager = defaultManager): McpServer {
   const mcp = new McpServer({ name: "openroad-mcp", version: VERSION });
 
@@ -445,7 +438,6 @@ export function createMcpServer(manager: OpenROADManager = defaultManager): McpS
   return mcp;
 }
 
-// Module-level server instance for the production entrypoint; tests use createMcpServer() instead.
 export const mcp = createMcpServer();
 
 export async function shutdownOpenroad(): Promise<void> {
@@ -477,8 +469,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(raw);
 }
 
-// Handles one HTTP request in stateless mode: a fresh server + transport per request avoids
-// JSON-RPC id collisions between clients: OpenROADManager owns session continuity separately.
+// Fresh server and transport per stateless HTTP request avoids JSON-RPC id collisions across clients.
 async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const requestServer = createMcpServer();
   const transport = new StreamableHTTPServerTransport();
@@ -503,18 +494,15 @@ async function handleHttpRequest(req: IncomingMessage, res: ServerResponse): Pro
   }
 }
 
-// Boots the MCP server for the configured transport and blocks until shutdown (SIGTERM/SIGINT
-// or transport close), then cleans up every session.
 export async function runServer(config: CLIConfig): Promise<void> {
   cleanupManager.registerAsyncCleanupHandler(shutdownOpenroad);
-  // A flow run outlives the server otherwise: make and its openroad children
-  // are in their own process group and would keep going after we exit.
+  // Kill detached flow-job process groups on shutdown so child openroad processes do not outlive the server.
   cleanupManager.registerAsyncCleanupHandler(() => flowJobs.shutdown());
   cleanupManager.setupSignalHandlers();
 
   try {
     if (config.transport.mode === "stdio") {
-      // Treat a client disconnect / stdin EOF as a shutdown so the process doesn't hang.
+      // Treat stdin EOF / client disconnect as shutdown so stdio mode exits cleanly.
       mcp.server.onclose = (): void => cleanupManager.triggerShutdown();
       const transport = new StdioServerTransport();
       await mcp.connect(transport);
@@ -526,7 +514,6 @@ export async function runServer(config: CLIConfig): Promise<void> {
       });
 
       const { host, port } = config.transport;
-      // Surface a bind failure as a clean rejection instead of an uncaught 'error' event.
       await new Promise<void>((resolve, reject) => {
         const onListenError = (e: Error): void => {
           reject(new Error(`Failed to start HTTP server on ${host}:${port}: ${e.message}`));
@@ -538,7 +525,6 @@ export async function runServer(config: CLIConfig): Promise<void> {
         });
       });
 
-      // After a successful bind, log and trigger graceful shutdown instead of crashing.
       httpServer.on("error", (e: Error): void => {
         logger.error(`HTTP server error: ${e.message}`);
         cleanupManager.triggerShutdown();

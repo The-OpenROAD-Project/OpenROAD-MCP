@@ -6,11 +6,7 @@ const CHECK_PATH = "/compare/check/inline";
 const REQUEST_TIMEOUT_MS = 8_000;
 const RETRY_ATTEMPTS = 3;
 const RETRY_BACKOFF_MS = 1_000;
-/**
- * Worst case for one check: every try times out, with a linear backoff between
- * tries. It must stay well under the 60 s that the MCP SDK gives a client by
- * default, or the caller sees a tool error instead of `unreachable`.
- */
+/** Worst-case request + backoff duration; must stay under the default 60s MCP client timeout. */
 export const MAX_CHECK_MS =
   RETRY_ATTEMPTS * REQUEST_TIMEOUT_MS +
   RETRY_BACKOFF_MS * ((RETRY_ATTEMPTS * (RETRY_ATTEMPTS - 1)) / 2);
@@ -20,20 +16,12 @@ export interface QorCheckRequest {
   platform: string;
   design: string;
   variant: string;
-  /** Stage metrics as `read_orfs_metrics` reads them. Non-numbers are dropped. */
   stages: Array<{ metrics: Record<string, unknown> }>;
 }
 
 /**
- * Flatten stage metrics into the name -> number map the dashboard takes.
- *
- * ORFS's own `metadata.json` is the merge of the same stage files, so the names
- * match for the metrics those files hold. `metadata.json` adds a few more from
- * other sources (the SDC clock count, some derived timing values), which this
- * server does not send, so the dashboard does not judge them. A later stage wins
- * over an earlier one, and a metric recorded once per sub-run (an array) counts
- * as its last value. The dashboard judges only the metrics it receives, so a
- * single stage gives a verdict for that stage alone.
+ * Flatten stage metrics into a name -> number map. A repeated key counts as its last value.
+ * Values that are not finite numbers are skipped, and later stages override earlier ones.
  */
 export function flattenStageMetrics(
   stages: QorCheckRequest["stages"],
@@ -87,11 +75,10 @@ function noVerdict(
 /**
  * Ask the dashboard to judge one design's metrics against the latest master build.
  *
- * Only a platform in `PUBLIC_QOR_PLATFORMS` is sent. Any other platform may carry
- * private data, so it gets `inconclusive` and no request leaves the machine. The
- * request carries no commit, no pipeline and no API key. The dashboard reads that
- * as a checkout and compares with the latest master build. This function never throws: a dashboard that cannot be
- * reached is `unreachable`, which is not a QoR failure.
+ * Only platforms in `PUBLIC_QOR_PLATFORMS` are sent; others may carry private data
+ * and return `inconclusive` locally. The request sends empty commit, branch, and pipeline
+ * fields and no API key, so the dashboard compares against the latest master build.
+ * Never throws (`unreachable` on failure).
  */
 export async function checkQor(request: QorCheckRequest, baseUrl: string): Promise<QorCheck> {
   if (!PUBLIC_QOR_PLATFORMS.includes(request.platform)) {

@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: "npm"
@@ -37,10 +37,7 @@ jobs:
       - name: Install npm 12
         run: npm install -g npm@12.2.0
 
-      # The scripts cd into typescript/ themselves and run npm ci + npm run
-      # build, so they must run from the repo root, not the job's typescript/
-      # default. Node is already on PATH from setup-node above; the scripts
-      # detect that and skip reinstalling it.
+      # Setup scripts cd into typescript/ themselves and reuse Node from PATH.
       - name: Run Ubuntu setup script
         if: runner.os == 'Linux'
         working-directory: .
@@ -52,16 +49,12 @@ jobs:
         run: bash scripts/setup-macos.sh
 
       - name: Smoke-test entrypoint
-        # Exercises node-pty and sharp native module loading — this is the
-        # check that actually matters for cross-platform compatibility.
+        # Check that the CLI starts and prints help on this platform.
         run: node dist/main.js --help
 
       - name: Run unit tests
         run: npm run test
 
       - name: Run integration tests
-        # pty_integration.test.ts runs unconditionally (generic bash/echo/cat
-        # processes, no OpenROAD needed). openroad_repl.test.ts self-skips via
-        # describe.skipIf when openroad isn't on PATH, which none of these
-        # runners have — it reports skipped, not failed.
+        # openroad_repl.test.ts self-skips when openroad is absent from PATH.
         run: npm run test:integration

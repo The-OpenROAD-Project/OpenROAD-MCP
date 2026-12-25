@@ -56,16 +56,7 @@ function stub(name: string, body: string): string {
   return file;
 }
 
-/**
- * True when a pid is gone, or is a zombie -- which is dead, just not yet
- * reaped.
- *
- * `process.kill(pid, 0)` only asks whether the pid resolves, not whether it is
- * running. When the spawner dies with the process group, its child is
- * reparented to PID 1; in a container PID 1 often does not reap, so the killed
- * process lingers as a zombie and stays signalable indefinitely. Treating that
- * as "still alive" is what fails in Docker while passing on a desktop.
- */
+/** True when a pid is gone or a zombie (reparented zombies stay signalable by kill(pid, 0) in containers). */
 function isTerminated(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -77,7 +68,7 @@ function isTerminated(pid: number): boolean {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
     return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0] === "Z";
   } catch {
-    /* not Linux, or the process vanished between calls */
+    /* not Linux, or process exited between calls */
   }
   try {
     const state = execFileSync("ps", ["-o", "state=", "-p", String(pid)], {
@@ -89,7 +80,6 @@ function isTerminated(pid: number): boolean {
   }
 }
 
-/** Poll until the process has actually stopped running, or give up. */
 async function waitForTermination(pid: number, timeoutMs = 8000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -99,7 +89,6 @@ async function waitForTermination(pid: number, timeoutMs = 8000): Promise<boolea
   }
 }
 
-/** Wait until the job leaves `running`, or fail the test. */
 async function settle(reg: FlowJobRegistry, jobId: string, ms = 8000) {
   const job = await reg.waitFor(jobId, ms);
   expect(job.status).not.toBe("running");
@@ -185,14 +174,10 @@ describe("FlowJobRegistry lifecycle", () => {
   });
 
   it("streams to a file, not through a bounded buffer", async () => {
-    // A route log runs to tens of MB; the 128 KB session buffer would keep
-    // only the tail.
     registry = new FlowJobRegistry(stub("chatty.sh", "i=0; while [ $i -lt 500 ]; do echo \"line $i\"; i=$((i+1)); done"));
     const job = registry.start(spec({ target: "route" }), tmpDir);
     await settle(registry, job.jobId);
 
-    // The whole log must be on disk by the time the job reports finished: a
-    // caller that polls immediately must not get a partial file.
     const body = fs.readFileSync(job.logPath, "utf8");
     expect(body).toContain("line 0");
     expect(body).toContain("line 499");
@@ -252,10 +237,6 @@ describe("FlowJobRegistry lifecycle", () => {
 
 describe("FlowJobRegistry log durability", () => {
   it("survives the run log becoming unwritable mid-run", async () => {
-    // The log stream opens asynchronously, so a log directory that disappears
-    // after the run starts surfaces as a stream error. With no listener that is
-    // an uncaught exception, which would take the whole server down over a
-    // lost log file. The run must outlive its log.
     registry = new FlowJobRegistry(stub("quick.sh", "echo cts done"));
     const job = registry.start(spec(), tmpDir);
     fs.rmSync(path.join(tmpDir, "runs"), { recursive: true, force: true });
@@ -277,8 +258,6 @@ describe("FlowJobRegistry log durability", () => {
 
 describe("FlowJobRegistry teardown", () => {
   it("kills the whole process group, leaving no orphaned grandchild", async () => {
-    // The orphan case scenario 10 found on this host: killing only `make`
-    // strands the openroad it spawned. The run must go down as a group.
     const marker = path.join(tmpDir, "grandchild.pid");
     const script = path.join(tmpDir, "spawner.sh");
     fs.writeFileSync(
@@ -290,7 +269,6 @@ describe("FlowJobRegistry teardown", () => {
     registry = new FlowJobRegistry(script);
     const job = registry.start(spec(), tmpDir);
 
-    // Wait for the grandchild to exist.
     for (let i = 0; i < 100 && !fs.existsSync(marker); i += 1) {
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -301,8 +279,7 @@ describe("FlowJobRegistry teardown", () => {
     registry.cancel(job.jobId);
     await settle(registry, job.jobId, 10000);
 
-    // Poll rather than sleep a fixed interval: teardown escalates to SIGKILL
-    // after a grace period, and a loaded CI container is slower than a desktop.
+    // Poll because SIGKILL escalation timing varies under load.
     expect(await waitForTermination(grandchildPid)).toBe(true);
   });
 

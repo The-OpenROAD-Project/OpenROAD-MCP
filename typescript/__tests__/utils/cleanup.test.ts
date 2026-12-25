@@ -54,7 +54,7 @@ describe("CleanupManager", () => {
   it("triggerShutdown is idempotent", async () => {
     const mgr = new CleanupManager();
     mgr.triggerShutdown();
-    mgr.triggerShutdown(); // second call must be a no-op, not throw
+    mgr.triggerShutdown();
     await expect(mgr.waitForShutdown()).resolves.toBeUndefined();
   });
 
@@ -80,8 +80,6 @@ describe("CleanupManager", () => {
       await wait;
       expect(resolved).toBe(true);
 
-      // Force-exit fires only after the configured delay, and exits non-zero
-      // because a forced exit means graceful shutdown did not complete.
       expect(exitSpy).not.toHaveBeenCalled();
       vi.advanceTimersByTime(FORCE_EXIT_DELAY_SECONDS * 1000);
       expect(exitSpy).toHaveBeenCalledWith(EXIT_CODE_ERROR);

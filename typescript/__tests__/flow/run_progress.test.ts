@@ -9,7 +9,6 @@ import {
   readLogTailText,
 } from "../../src/flow/run_progress.js";
 
-/** Verbatim excerpt from scenario 8's ibex detailed-route log. */
 const ROUTE_TAIL = [
   "[INFO DRT-0194] Start detail routing.",
   "[INFO DRT-0195] Start 0th optimization iteration.",
@@ -47,8 +46,6 @@ describe("parseRunProgress", () => {
   });
 
   it("takes cpu and memory from OpenROAD's own resource line", () => {
-    // pidusage on the make pid would miss this entirely: the process burning
-    // the machine is a grandchild openroad.
     const p = parseRunProgress(ROUTE_TAIL, null);
 
     expect(p.cpuSeconds).toBe(13);
@@ -139,9 +136,6 @@ describe("readLogTail", () => {
   });
 
   it("drops a partial first line rather than returning a fragment", () => {
-    // The tail read starts at a byte offset, which lands mid-line on any large
-    // log; a half line presented as a whole one is the same class of bug as
-    // silent output truncation.
     const logPath = path.join(tmpDir, "big.log");
     const line = "x".repeat(1000);
     fs.writeFileSync(logPath, Array.from({ length: 200 }, () => line).join("\n"));

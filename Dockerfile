@@ -1,16 +1,10 @@
-# TypeScript/Node.js image for the OpenROAD MCP server (npx distribution).
-#
-# Built on openroad/orfs so the OpenROAD binaries the PTY sessions drive are
-# present at runtime — the same reason the Python Dockerfile uses this base.
-# node-pty and sharp need a C++ toolchain during `npm ci`, so the builder
-# installs python3/make/g++; the runtime stage carries only the prebuilt
-# node_modules and compiled dist.
+# Uses openroad/orfs so OpenROAD binaries are present at runtime.
+# Builder installs C++ tools for node-pty and sharp; runtime carries only prebuilt artifacts.
 
 ARG ORFS_VERSION=26Q1-534-g510137693
 ARG NODE_MAJOR=22
 
-# Stage 1: builder — install Node + toolchain, build TypeScript, keep dev deps
-# so the test stage can reuse this image.
+# Keep dev dependencies in builder so the test stage can reuse this image.
 FROM openroad/orfs:${ORFS_VERSION} AS builder
 ARG NODE_MAJOR
 
@@ -22,8 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Manifests + postinstall script first so the dependency layer is cached
-# independently of source changes. postinstall runs scripts/fix-node-pty.cjs.
+# Copy manifests and postinstall script first to cache the dependency layer.
 COPY typescript/package.json typescript/package-lock.json ./
 COPY typescript/scripts ./scripts
 RUN npm ci
@@ -32,13 +25,10 @@ COPY typescript/tsconfig.json typescript/tsconfig.test.json ./
 COPY typescript/src ./src
 RUN npm run build
 
-# Stage 2: prod-deps — drop dev dependencies while keeping the already-compiled
-# native modules (node-pty, sharp), so the runtime image stays lean without a
-# toolchain.
+# Drop dev dependencies while keeping compiled native modules (node-pty, sharp) so runtime needs no toolchain.
 FROM builder AS prod-deps
 RUN npm prune --omit=dev
 
-# Stage 3: runtime
 ARG ORFS_VERSION
 FROM openroad/orfs:${ORFS_VERSION} AS runtime
 ARG NODE_MAJOR
@@ -69,11 +59,7 @@ ENV PATH="/OpenROAD-flow-scripts/tools/install/OpenROAD/bin:/OpenROAD-flow-scrip
     NODE_ENV=production \
     ORFS_FLOW_PATH=/OpenROAD-flow-scripts/flow
 
-# Verify the entrypoint boots, the openroad binary is reachable, and the ORFS
-# flow path exists. Each check is its own RUN so failures are attributed to
-# the right layer. --help exits 0 via commander (see cli.ts); that only ends
-# this RUN layer — later RUNs still execute. Output is left on stdout so
-# `docker build --progress=plain` / CI logs show the help text.
+# Separate RUN layers attribute entrypoint, openroad, and ORFS path check failures cleanly.
 RUN node /app/dist/main.js --help \
     && echo "OK: entrypoint --help exited 0"
 RUN command -v openroad \
@@ -84,19 +70,13 @@ RUN test -d "${ORFS_FLOW_PATH}" \
 
 ENTRYPOINT ["node", "/app/dist/main.js"]
 
-# Stage 4: test — full dev deps + tests, runs unit and real-OpenROAD
-# integration suites against the binaries in this image.
 FROM builder AS test
 COPY typescript/vitest.config.ts typescript/vitest.config.integration.ts typescript/vitest.config.performance.ts typescript/.oxlintrc.json ./
 COPY typescript/__tests__ ./__tests__
-# Golden fixtures are co-located at __tests__/golden/fixtures/ (committed TS
-# output) and are already present from the COPY above — no separate copy needed.
 ENV PATH="/OpenROAD-flow-scripts/tools/install/OpenROAD/bin:/OpenROAD-flow-scripts/tools/install/yosys/bin:$PATH" \
     ORFS_FLOW_PATH=/OpenROAD-flow-scripts/flow
 
-# Fail the build loudly if openroad isn't reachable here, rather than letting
-# openroad_repl.test.ts's hasOpenROAD() check silently skip the real-OpenROAD
-# suite and have npm run test:all exit 0 without it having run.
+# Fail the build if openroad is missing so openroad_repl.test.ts cannot silently skip.
 RUN command -v openroad \
     && openroad -version \
     && echo "OK: openroad on PATH"

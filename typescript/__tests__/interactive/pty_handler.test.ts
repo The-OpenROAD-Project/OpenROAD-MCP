@@ -26,8 +26,7 @@ function makeMockPty(): MockPty {
   let capturedOnExit: ((e: { exitCode: number; signal?: number }) => void) | undefined;
 
   return {
-    // Use the test runner's own pid so isProcessAlive()'s `process.kill(pid, 0)`
-    // liveness probe sees a real, live process for an unterminated mock.
+    // Use process.pid so process.kill(pid, 0) sees a live process.
     pid: process.pid,
     write: vi.fn(),
     kill: vi.fn(),
@@ -79,9 +78,6 @@ describe("PtyHandler", () => {
       const opts = call[2]!;
       expect(opts.cwd).toBe("/tmp");
       expect((opts.env as Record<string, string>)["TEST"]).toBe("value");
-      // A plain terminal and a width beyond any realistic command keep
-      // OpenROAD's line editor from horizontally scrolling long input, which
-      // would otherwise redraw the whole line once per character.
       expect((opts.env as Record<string, string>)["TERM"]).toBe("dumb");
       expect((opts.env as Record<string, string>)["COLUMNS"]).toBe("4096");
       expect((opts.env as Record<string, string>)["LINES"]).toBe("24");
@@ -104,8 +100,6 @@ describe("PtyHandler", () => {
       ["non-numeric", "wide"],
       ["blank", ""],
     ])("falls back to the default geometry for a %s COLUMNS", async (_label, columns) => {
-      // node-pty cannot honour any of these as a cell count, so a bad value
-      // must not reach it -- least of all a negative, which is truthy.
       await handler.createSession(["echo", "hello"], { COLUMNS: columns });
 
       expect(vi.mocked(spawn).mock.calls[0]![2]!.cols).toBe(4096);
@@ -261,7 +255,7 @@ describe("PtyHandler", () => {
     it("cleanup() resolves pending waitForExit with null when process never exited", async () => {
       await handler.createSession(["echo"]);
 
-      // Stub terminateProcess so cleanup() doesn't block for 5 s internally
+      // Stub terminateProcess to skip its 5s exit wait.
       vi.spyOn(handler, "terminateProcess").mockResolvedValue(undefined);
 
       const waiter = handler.waitForExit(10000);
@@ -298,11 +292,9 @@ describe("PtyHandler", () => {
     it("cleanup after force terminate does not resend SIGTERM (no 5-second hang)", async () => {
       await handler.createSession(["echo"]);
 
-      // force=true: SIGKILL sent, process exits, _alive=false before terminateProcess returns
       setTimeout(() => mockPty._exit(137), 5);
       await handler.terminateProcess(true);
 
-      // cleanup() must see _alive=false and skip terminateProcess entirely
       await handler.cleanup();
 
       expect(mockPty.kill).toHaveBeenCalledTimes(1);
@@ -359,8 +351,6 @@ describe("PtyHandler", () => {
 
       const waiter = handler.waitForExit(10000);
       await handler.terminateProcess(false);
-      // terminateProcess() must have already awaited SIGKILL so _exitCode = 137;
-      // cleanup() disposing _exitDisposable here cannot race the exit listener
       await handler.cleanup();
 
       expect(await waiter).toBe(137);

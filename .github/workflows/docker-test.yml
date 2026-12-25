@@ -11,8 +11,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build test image
-        # --target test pulls openroad/orfs as the base so OpenROAD binaries
-        # are available; npm run test:all runs unit + integration + performance.
         run: docker build --progress=plain -f Dockerfile --target test -t openroad-mcp-test:ci .
 
       - name: Run full test suite inside image

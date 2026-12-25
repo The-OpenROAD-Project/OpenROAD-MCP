@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-// Mock getSettings so tests do not depend on a filesystem ORFS install.
 vi.mock("../../src/config/settings.js", () => {
   let mockFlowPath = "/mock/flow";
   let mockPlatforms: string[] = [];
@@ -32,7 +31,6 @@ import type { OpenROADManager } from "../../src/core/manager.js";
 const stubManager = {} as unknown as OpenROADManager;
 let tmpDir: string;
 
-/** The stage stems a real nangate45/gcd/base run produces. */
 const REAL_STEMS = [
   "1_synth", "2_1_floorplan", "2_2_floorplan_macro", "2_3_floorplan_tapcell",
   "2_4_floorplan_pdn", "3_1_place_gp_skip_io", "3_2_place_iop", "3_3_place_gp",
@@ -49,7 +47,6 @@ function mockSettings(flowPath: string, designs: Record<string, string[]>): void
   });
 }
 
-/** Builds a flow tree with logs/, designs/ and the given stage files. */
 function createFlow(opts: {
   platform?: string;
   design?: string;
@@ -93,8 +90,6 @@ afterEach(() => {
 });
 
 describe("parseMetricsPreservingDuplicates", () => {
-  // Verbatim shape of the real flow/logs/nangate45/gcd/base/4_1_cts.json,
-  // which records a block of metrics per sub-run.
   const REAL_CTS = `{
 \t"cts__utilization__before__dpl": 76.7787,
 \t"cts__design__instance__displacement__max": 6.36,
@@ -108,7 +103,6 @@ describe("parseMetricsPreservingDuplicates", () => {
 }`;
 
   it("returns every value of a repeated key, in file order", () => {
-    // JSON.parse keeps only 82.1146 and says nothing about the first pass.
     expect(JSON.parse(REAL_CTS)["cts__utilization__before__dpl"]).toBe(82.1146);
 
     const { metrics } = parseMetricsPreservingDuplicates(REAL_CTS);
@@ -172,8 +166,6 @@ describe("resolveStages", () => {
   });
 
   it("maps an ORFS metric namespace onto the file that holds it", () => {
-    // A metric is named globalroute__*, but the file on disk is
-    // 5_1_grt.json -- unguessable without this mapping.
     expect(resolveStages(REAL_STEMS, "globalroute")).toEqual(["5_1_grt"]);
     expect(resolveStages(REAL_STEMS, "detailedroute")).toEqual(["5_2_route"]);
     expect(resolveStages(REAL_STEMS, "placeopt")).toEqual(["3_4_place_resized"]);
@@ -191,7 +183,6 @@ describe("resolveStages", () => {
   });
 
   it("does not depend on a hardcoded stem table", () => {
-    // A renumbered ORFS release must still resolve.
     const renumbered = ["01_synth", "07_cts", "09_grt"];
     expect(resolveStages(renumbered, "cts")).toEqual(["07_cts"]);
     expect(resolveStages(renumbered, "globalroute")).toEqual(["09_grt"]);
@@ -354,7 +345,6 @@ describe("ReadOrfsMetricsTool", () => {
   });
 
   it("still reports a stage that has a log but no metrics file", async () => {
-    // A crashed stage often writes no JSON at all; its log is the whole story.
     const { logsDir } = createFlow({ stems: ["1_synth"] });
     fs.writeFileSync(path.join(logsDir, "1_2_yosys.log"), "[ERROR YOSYS-1] boom");
 

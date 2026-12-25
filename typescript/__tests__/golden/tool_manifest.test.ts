@@ -8,20 +8,9 @@ import { createMcpServer } from "../../src/server.js";
 import type { OpenROADManager } from "../../src/core/manager.js";
 import { canonicalTool, type JsonSchema } from "./fixture_helpers.js";
 
-// node-pty must never spawn during a list-tools check.
 vi.mock("node-pty", () => ({ spawn: vi.fn() }));
 
-// Tool-registration golden test.
-//
-// Boots the TypeScript MCP server in-memory, calls tools/list, normalizes
-// each tool entry with canonicalTool() (collapses zod schema noise to base
-// type + required flag), and asserts an exact match against the committed
-// fixtures/tool_manifest.json. A renamed param, a flipped required flag, or
-// a changed readOnly/destructive/idempotent annotation hint breaks this test.
-//
-// To update the fixture after an intentional tool-registration change, run:
-//   make golden   (or: cd typescript && npm run generate:golden)
-
+// Regenerate after intentional tool-registration changes via `make golden`.
 const GOLDEN = path.join(goldenDir(), "tool_manifest.json");
 
 function makeMockManager(): OpenROADManager {

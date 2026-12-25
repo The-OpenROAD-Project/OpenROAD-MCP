@@ -11,7 +11,6 @@ import {
 } from "../../src/tools/report_images.js";
 import type { OpenROADManager } from "../../src/core/manager.js";
 
-// Mock getSettings so tests do not depend on a filesystem ORFS install.
 vi.mock("../../src/config/settings.js", () => {
   let mockFlowPath = "/mock/flow";
   let mockPlatforms: string[] = [];
@@ -64,10 +63,8 @@ function createFixture(
   return { flowPath, runPath };
 }
 
-// Constructor requires a manager but the tools never invoke it.
 const stubManager = {} as unknown as OpenROADManager;
 
-/** Writes a real, sharp-parseable .webp file so metadata()/resize() succeed. */
 async function writeRealWebp(filePath: string, width: number, height: number): Promise<void> {
   const buffer = await sharp({
     create: { width, height, channels: 3, background: { r: 100, g: 150, b: 200 } },
@@ -77,11 +74,7 @@ async function writeRealWebp(filePath: string, width: number, height: number): P
   fs.writeFileSync(filePath, buffer);
 }
 
-/**
- * Writes a noisy .webp, whose encoded size actually tracks its resolution.
- * A flat-colour image compresses to a few KB at any size, so it cannot
- * exercise the size-budget ladder.
- */
+// Use noisy pixels so encoded size tracks resolution across the size-budget ladder.
 async function writeNoisyWebp(filePath: string, width: number, height: number): Promise<void> {
   const pixels = Buffer.allocUnsafe(width * height * 3);
   for (let i = 0; i < pixels.length; i += 1) pixels[i] = (i * 2654435761) % 256;
@@ -91,7 +84,6 @@ async function writeNoisyWebp(filePath: string, width: number, height: number): 
   fs.writeFileSync(filePath, buffer);
 }
 
-/** Writes a real PNG, for the `.webp.png` files some ORFS builds emit. */
 async function writeRealPng(filePath: string, width: number, height: number): Promise<void> {
   const buffer = await sharp({
     create: { width, height, channels: 3, background: { r: 10, g: 20, b: 30 } },
@@ -206,8 +198,6 @@ describe("ListReportImagesTool", () => {
   });
 
   it("finds images written with the doubled .webp.png extension", async () => {
-    // The naming a real ORFS build produced; matching only ".webp" reported
-    // zero images for a directory that was full of them.
     const { flowPath } = createFixture("nangate45", "gcd", "run-123", [
       "final_all.webp.png",
       "final_routing.webp.png",
@@ -240,7 +230,6 @@ describe("ListReportImagesTool", () => {
     const raw = await tool.execute("nangate45", "gcd", "run-odd");
     const result = JSON.parse(raw);
     expect(result.total_images).toBe(0);
-    // A bare zero cannot distinguish "no images" from "tool did not match them".
     expect(result.message).toMatch(/do not match the expected extensions/);
     expect(result.message).toContain("shot.jpeg");
   });
@@ -265,7 +254,6 @@ describe("ListReportImagesTool", () => {
     const { flowPath, runPath } = createFixture("nangate45", "gcd", "run-123", [
       "cts_clk.webp",
     ]);
-    // A directory of images outside the run, reachable only via symlinks.
     const outside = path.join(tmpDir, "outside");
     fs.mkdirSync(outside, { recursive: true });
     fs.writeFileSync(path.join(outside, "final_all.webp"), Buffer.from("RIFF\x00\x00\x00\x00WEBP"));
@@ -273,7 +261,6 @@ describe("ListReportImagesTool", () => {
       fs.symlinkSync(outside, path.join(runPath, "linkdir"));
       fs.symlinkSync(path.join(outside, "final_all.webp"), path.join(runPath, "linkfile.webp"));
     } catch {
-      // symlink creation may fail in some environments; skip gracefully.
       return;
     }
     (getSettings as ReturnType<typeof vi.fn>).mockReturnValue({
@@ -283,7 +270,6 @@ describe("ListReportImagesTool", () => {
       WHITELIST_ENABLED: false,
     });
     const result = JSON.parse(await tool.execute("nangate45", "gcd", "run-123"));
-    // Only the real cts_clk.webp is found; nothing reached through a symlink.
     expect(result.total_images).toBe(1);
     expect(result.images_by_stage).toHaveProperty("cts");
     expect(result.images_by_stage).not.toHaveProperty("final");
@@ -376,7 +362,6 @@ describe("ReadReportImageTool", () => {
 
   it("reports the real format of a .webp.png, which is returned as PNG bytes", async () => {
     const { flowPath, runPath } = createFixture("nangate45", "gcd", "run-123", []);
-    // Small enough to skip compression, so the bytes are the file's own.
     await writeRealPng(path.join(runPath, "final_all.webp.png"), 4, 4);
     (getSettings as ReturnType<typeof vi.fn>).mockReturnValue({
       platforms: ["nangate45"],
@@ -387,8 +372,6 @@ describe("ReadReportImageTool", () => {
 
     const result = JSON.parse(await tool.execute("nangate45", "gcd", "run-123", "final_all.webp.png"));
 
-    // The declared format has to match the bytes: a consumer that trusts it
-    // instead of sniffing the header would otherwise fail to decode.
     const decoded = Buffer.from(result.image_data, "base64");
     expect(decoded.subarray(0, 4)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     expect(result.metadata.format).toBe("png");
@@ -451,7 +434,7 @@ describe("TestPathTraversalSecurity", () => {
     const raw = await tool.execute("nangate45", "gcd", "../../../etc/passwd");
     const result = JSON.parse(raw);
     expect(result.error).toBeTruthy();
-    expect(result.error).not.toBe("RunNotFound"); // must be a validation error
+    expect(result.error).not.toBe("RunNotFound");
   });
 
   it("rejects bare '..' as run_slug", async () => {
@@ -490,13 +473,10 @@ describe("TestPathTraversalSecurity", () => {
     try {
       fs.symlinkSync("/etc/passwd", linkPath);
     } catch {
-      // symlink creation may fail in some environments; skip gracefully.
       return;
     }
     const raw = await readTool.execute("nangate45", "gcd", "run-123", "escape.webp");
     const result = JSON.parse(raw);
-    // Should not find the image, reject path containment, or return an error
-    // and must NOT return valid image_data resolving to /etc/passwd content.
     expect(result.image_data === null || result.error !== null).toBe(true);
   });
 });
@@ -534,9 +514,6 @@ describe("TestPlatformDesignValidationInTools", () => {
 
 describe("ListReportImagesTool — additional branch coverage", () => {
   it("falls back to an empty available-runs list when readdirSync fails while listing runs", async () => {
-    // reportsBase must exist (so realpathSync/containment checks pass) but the
-    // requested run must not — that's the only way availableRuns()'s readdirSync
-    // catch (returning []) is reachable rather than short-circuiting earlier.
     const { flowPath, runPath } = createFixture();
     const reportsBase = path.dirname(runPath);
     (getSettings as ReturnType<typeof vi.fn>).mockReturnValue({
@@ -592,8 +569,7 @@ describe("ListReportImagesTool — additional branch coverage", () => {
     const result = JSON.parse(raw);
     const filenames: string[] = result.images_by_stage.cts.map((i: { filename: string }) => i.filename);
     expect(filenames).toHaveLength(3);
-    // Assert against localeCompare's own ordering rather than a hardcoded
-    // guess — punctuation-vs-letter collation is locale-dependent.
+    // Compare against localeCompare because punctuation collation is locale-dependent.
     expect(filenames).toEqual([...filenames].sort((a, b) => a.localeCompare(b)));
   });
 
@@ -722,8 +698,6 @@ describe("ReadReportImageTool — additional branch coverage", () => {
 
   it("compresses a large real image and reports a compression ratio", async () => {
     const { flowPath, runPath } = createFixture("nangate45", "gcd", "run-123", []);
-    // 200x200 solid-color webp comfortably exceeds the 15KB base64 threshold
-    // once raw, forcing the resize/compress branch.
     await writeRealWebp(path.join(runPath, "final_all.webp"), 200, 200);
     (getSettings as ReturnType<typeof vi.fn>).mockReturnValue({
       platforms: ["nangate45"],
@@ -736,16 +710,13 @@ describe("ReadReportImageTool — additional branch coverage", () => {
     const statSpy = vi.spyOn(fs, "statSync").mockImplementation((p) => {
       const real = originalStatSync(p) as fs.Stats;
       if (p === imagePath) {
-        // Mutate in place (not a spread copy) so prototype methods like
-        // isFile() survive; force the compression branch regardless of how
-        // small sharp's synthetic webp actually compresses to.
+        // Mutate in place so prototype methods like isFile() survive.
         Object.defineProperty(real, "size", { value: 20 * 1024, configurable: true });
       }
       return real;
     });
     try {
-      // An explicit 15 KB budget forces the resize ladder; the default budget
-      // is large enough that a report image of this size passes through whole.
+      // An explicit 15 KB budget forces the resize ladder; the default budget passes this size through whole.
       const raw = await new ReadReportImageTool(stubManager).execute("nangate45", "gcd", "run-123", "final_all.webp", 15);
       const result = JSON.parse(raw);
       expect(result.error).toBeNull();
@@ -770,9 +741,7 @@ describe("ReadReportImageTool — additional branch coverage", () => {
     const statSpy = vi.spyOn(fs, "statSync").mockImplementation((p) => {
       const real = originalStatSync(p) as fs.Stats;
       if (p === imagePath) {
-        // Mutate in place (not a spread copy) so prototype methods like
-        // isFile() survive; a corrupt mtime makes stat.mtime.toISOString()
-        // throw deep inside metadata assembly, after the size/existence checks pass.
+        // Mutate in place so prototype methods like isFile() survive.
         Object.defineProperty(real, "mtime", { value: undefined, configurable: true });
       }
       return real;
@@ -788,7 +757,6 @@ describe("ReadReportImageTool — additional branch coverage", () => {
 });
 
 describe("ReadReportImageTool — image content blocks and size budget", () => {
-  /** Mirrors the settings mock the other read tests install. */
   function mockSettings(flowPath: string): void {
     (getSettings as ReturnType<typeof vi.fn>).mockReturnValue({
       platforms: ["nangate45"],
@@ -799,9 +767,6 @@ describe("ReadReportImageTool — image content blocks and size budget", () => {
   }
 
   it("returns a real image content block instead of base64 buried in text", async () => {
-    // The S7 failure: read_report_image handed back a single text block of
-    // 33,412 characters of JSON-wrapped base64. A vision model cannot see
-    // that, and the agent that got it tried to decode it by hand and failed.
     const { flowPath, runPath } = createFixture("nangate45", "gcd", "run-123", []);
     await writeRealWebp(path.join(runPath, "final_congestion.webp"), 1099, 1099);
     mockSettings(flowPath);
@@ -817,7 +782,6 @@ describe("ReadReportImageTool — image content blocks and size budget", () => {
     const image = blocks.find((b) => b.type === "image");
     expect(image).toBeDefined();
     expect(image).toMatchObject({ type: "image", mimeType: "image/webp" });
-    // The bytes must be real and decodable, not a description of bytes.
     const decoded = Buffer.from((image as { data: string }).data, "base64");
     expect((await sharp(decoded).metadata()).width).toBeGreaterThan(0);
   });
@@ -859,8 +823,6 @@ describe("ReadReportImageTool — image content blocks and size budget", () => {
   });
 
   it("keeps a heatmap at full resolution instead of collapsing it to 256x256", async () => {
-    // The old one-shot scale guess drove a 1099x1099 render to the 256x256
-    // floor -- a 35x reduction that makes a congestion map unreadable.
     const { flowPath, runPath } = createFixture("nangate45", "gcd", "run-123", []);
     await writeRealWebp(path.join(runPath, "final_ir_drop.webp"), 1099, 1099);
     mockSettings(flowPath);
@@ -880,10 +842,6 @@ describe("ReadReportImageTool — image content blocks and size budget", () => {
   });
 
   it("sheds quality before resolution when the budget is tight", async () => {
-    // The ladder used to exhaust every size at q85 before dropping to q70, so
-    // a 1099px render that missed the budget at q85 came back as an 824px
-    // thumbnail even though the full-size q70 encoding fit inside it. For a
-    // congestion map that trade is backwards.
     const { flowPath, runPath } = createFixture("nangate45", "gcd", "run-123", []);
     await writeNoisyWebp(path.join(runPath, "final_congestion.webp"), 1099, 1099);
     mockSettings(flowPath);
@@ -914,7 +872,6 @@ describe("ReadReportImageTool — image content blocks and size budget", () => {
         "gcd",
         "run-123",
         "final_all.webp",
-        // A tight budget forces the ladder; aspect ratio must still hold.
         32,
       ),
     );
@@ -940,13 +897,10 @@ describe("ReadReportImageTool — image content blocks and size budget", () => {
 
     expect(stingy.metadata.size_bytes).toBeLessThan(generous.metadata.size_bytes);
     expect(stingy.metadata.width).toBeLessThan(generous.metadata.width);
-    // A tight budget still must not go below the configured floor.
     expect(stingy.metadata.width).toBeGreaterThanOrEqual(512);
   });
 
   it("falls back to documented defaults when settings omit the image knobs", async () => {
-    // Every settings stub in this file predates these fields; a missing knob
-    // must not reach sharp as NaN and silently degrade to raw bytes.
     const { flowPath, runPath } = createFixture("nangate45", "gcd", "run-123", []);
     await writeRealWebp(path.join(runPath, "final_all.webp"), 3000, 3000);
     mockSettings(flowPath);

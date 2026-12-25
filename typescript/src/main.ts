@@ -5,9 +5,8 @@ import { initSettings } from "./config/settings.js";
 import { EXIT_CODE_ERROR } from "./constants.js";
 import { ValidationError } from "./exceptions.js";
 
-// logging/server are dynamic imports so settings validation happens inside this try/catch
-// (a bad env var becomes a ValidationError, not an uncaught stack trace) and so loggers aren't
-// built before the CLI log level is applied.
+// Dynamically import logging/server after settings and CLI parsing so invalid env vars
+// surface as ValidationError and loggers honor --log-level.
 async function main(): Promise<void> {
   try {
     applyInheritedEnv();

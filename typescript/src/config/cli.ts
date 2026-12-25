@@ -21,7 +21,6 @@ const MAX_PORT = 65535;
 function parsePort(value: string): number {
   const trimmed = value.trim();
   const port = Number.parseInt(trimmed, 10);
-  // Reject non-digits and out-of-range values here for a clear error instead of one from listen().
   if (!/^\d+$/.test(trimmed) || port < MIN_PORT || port > MAX_PORT) {
     throw new ValidationError(
       `Invalid --port value: '${value}'. Expected an integer between ${MIN_PORT} and ${MAX_PORT}.`,
@@ -30,8 +29,7 @@ function parsePort(value: string): number {
   return port;
 }
 
-// Parses argv into a CLIConfig; exitOverride makes bad input throw ValidationError instead of
-// calling process.exit, so main.ts can map every config failure to a single exit code.
+// exitOverride turns parse errors into ValidationError so main.ts maps all config failures to one exit code.
 export function parseCliArgs(argv?: string[]): CLIConfig {
   const program = new Command();
   program
@@ -57,7 +55,6 @@ export function parseCliArgs(argv?: string[]): CLIConfig {
         .default("INFO"),
     )
     .exitOverride((err) => {
-      // --help / --version already printed their output; exit cleanly.
       if (err.code === "commander.helpDisplayed" || err.code === "commander.version") {
         process.exit(0);
       }
@@ -80,7 +77,6 @@ export function parseCliArgs(argv?: string[]): CLIConfig {
   const host = opts.host as string;
   const port = opts.port as number;
 
-  // HTTP host/port are meaningless for stdio; reject rather than silently ignore them.
   if (mode !== "http" && (host !== DEFAULT_HOST || port !== DEFAULT_PORT)) {
     throw new ValidationError(
       "--host and --port options are only valid with --transport http",

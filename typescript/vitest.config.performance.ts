@@ -5,12 +5,9 @@ export default defineConfig({
     globals: true,
     environment: "node",
     pool: "forks",
-    // Vitest 5 clears mocks before each test by default; keep the
-    // Vitest 4 behavior so the upgrade does not change test semantics.
+    // Vitest 5 clears mocks before each test by default; keep false so mock history persists across tests.
     clearMocks: false,
-    // --expose-gc lets MemoryMonitor.takeSnapshot() force a GC pass before
-    // measuring, so RSS/heap diffs in memory_monitoring.test.ts are not noise
-    // from a GC that just had not run yet.
+    // Allow memory_monitoring.test.ts to force GC before taking RSS/heap snapshots.
     execArgv: ["--expose-gc"],
     include: ["__tests__/performance/**/*.test.ts"],
     testTimeout: 60000,

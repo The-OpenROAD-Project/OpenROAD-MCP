@@ -252,7 +252,7 @@ describe("Stress Tests", () => {
   it("resource exhaustion: session limit is enforced once maxSessions is reached, cleanupAll < 10s", async () => {
     const LIMIT = 20;
     const exhaustedManager = new OpenROADManager(LIMIT);
-    const MAX = 100; // attempts well past LIMIT so the cap is actually exercised
+    const MAX = 100;
     let succeeded = 0;
 
     for (let i = 0; i < MAX; i++) {

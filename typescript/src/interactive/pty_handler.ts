@@ -6,7 +6,6 @@ import type { Settings } from "../config/settings.js";
 import { PTY_COLS, PTY_ROWS, PTY_TERM } from "../constants.js";
 import { PTYError } from "./models.js";
 
-// Falls back unless value is a positive whole number of cells.
 function positiveIntOr(value: string | undefined, fallback: number): number {
   const n = Number(value);
   return Number.isInteger(n) && n > 0 ? n : fallback;
